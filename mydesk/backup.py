@@ -36,6 +36,9 @@ def selected(value):
     result = {key: copy.deepcopy(value[key]) for key in FIELDS if key in value}
     result['gmail_accounts'] = copy.deepcopy(mail_accounts(value))
     result['server_sources'] = copy.deepcopy(server_sources(value))
+    # Enrollment belongs to this server. Importing a backup cannot rebind an agent.
+    for source in result['server_sources'].values():
+        source.pop('agent_id', None)
     return result
 
 
@@ -43,12 +46,14 @@ def revision(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
-def identity(kind, item):
+def identity(kind, item, key):
     if kind == 'gmail_accounts':
         return item['username'].lower()
     if kind == 'server_sources':
         if item['provider']=='local':
             return ('local',)
+        if item['provider']=='agent':
+            return ('agent', key)
         return item['provider'], item['url'].rstrip('/').lower()
     return item['owner'].lower(), item['repo'].lower(), item['workflow'], item['ref']
 
@@ -122,7 +127,8 @@ class Backups:
             counts[kind] = {'added': 0, 'updated': 0, 'removed': 0}
             touched = set()
             for key, item in imported.get(kind, {}).items():
-                match = next((old_key for old_key, old in existing.items() if identity(kind, old) == identity(kind, item)), None)
+                match = next((old_key for old_key, old in existing.items()
+                              if identity(kind, old, old_key) == identity(kind, item, key)), None)
                 target = match or key
                 if target in existing and match is None:
                     target = secrets.token_hex(12)

@@ -93,6 +93,8 @@ class NativeNotifications:
                         continue
                     state=server.get('status','unknown')
                     reason='服务器离线' if state=='down' else '服务器状态未知'
+                    if server.get('provider')=='agent' and state=='down':
+                        reason='已超过 3 分钟未收到 Agent 上报'
                     if server.get('provider')=='local' and server.get('error'):
                         reason=server['error']
                     notice=('alert','alerts',server.get('name') or '服务器',reason,str(server['id']),state) if state!='up' else None
