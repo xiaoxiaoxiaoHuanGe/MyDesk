@@ -59,7 +59,7 @@ internal fun AssistantSettingsSheet(graph: AppGraph, onClose: () -> Unit) {
                         savedModel = config.model
                         apiKey = ""
                         ready = true
-                        if (action == "save") feedback = "已将 AI 设置保存到 MyDesk 服务器"
+                        if (action == "save") feedback = "已将 MyAgent 设置保存到 MyDesk 服务器"
                     }
                     "models" -> {
                         models = (data["models"] as? JsonArray).orEmpty()
@@ -86,10 +86,10 @@ internal fun AssistantSettingsSheet(graph: AppGraph, onClose: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("AI 助手", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                IconButton(onClick = onClose) { Icon(Icons.Default.Close, "关闭 AI 设置") }
+                Text("MyAgent", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                IconButton(onClick = onClose) { Icon(Icons.Default.Close, "关闭 MyAgent 设置") }
             }
-            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (busy) CircularProgressIndicator(Modifier.size(22.dp).align(Alignment.CenterHorizontally),strokeWidth=2.dp)
             if (ready) {
                 val keyRequired = !config.configured || config.baseUrl.trim().trimEnd('/') != savedBase
                 val credentials = apiKey.isNotBlank() || !keyRequired

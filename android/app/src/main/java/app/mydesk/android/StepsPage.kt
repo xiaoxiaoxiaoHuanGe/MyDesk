@@ -44,7 +44,6 @@ import kotlinx.serialization.json.*
             }
         }
         if(message.isNotBlank()) item {Text(message,color=MaterialTheme.colorScheme.primary)}
-        if(busy) item {LinearProgressIndicator(Modifier.fillMaxWidth())}
         when(section) {
             0->item {
                 DeskCard("") {

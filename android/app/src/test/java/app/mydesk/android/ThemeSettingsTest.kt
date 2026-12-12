@@ -41,6 +41,8 @@ class ThemeSettingsTest {
             val operation=graph.perform {entered.complete(Unit);releaseOperation.await()}
             withTimeout(10_000) {entered.await()}
             assertTrue(graph.state.value.busy)
+            graph.perform { }.join()
+            assertTrue("Finishing a second action must not dismiss the first action's spinner",graph.state.value.busy)
             graph.setTheme("light").join()
             withTimeout(10_000) {graph.state.first {it.theme=="light"}}
             assertEquals("light",graph.prefs.flow.first().theme)

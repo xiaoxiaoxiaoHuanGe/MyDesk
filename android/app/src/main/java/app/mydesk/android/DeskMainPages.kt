@@ -37,7 +37,7 @@ internal object DeskPage {
     NavigationBar(modifier=placement,containerColor=colors.surface.copy(alpha=if(glass) .86f else 1f),
         tonalElevation=0.dp,windowInsets=if(glass) WindowInsets(0,0,0,0) else NavigationBarDefaults.windowInsets) {
         val pages=listOf(DeskPage.WORKBENCH,DeskPage.REMINDERS,null,DeskPage.TOOLS)
-        val titles=listOf("工作台","提醒","AI 助手","工具")
+        val titles=listOf("工作台","提醒","MyAgent","工具")
         pages.forEachIndexed {index,page->
             NavigationBarItem(selected=selectedPage==page,onClick={if(page==null) onAssistant() else onSelect(page)},
                 colors=NavigationBarItemDefaults.colors(selectedIconColor=colors.onSecondaryContainer,

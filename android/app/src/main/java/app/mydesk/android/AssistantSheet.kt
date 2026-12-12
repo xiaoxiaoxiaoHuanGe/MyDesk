@@ -10,14 +10,12 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -52,7 +50,6 @@ internal fun AssistantSheet(
     )
     var full by rememberSaveable { mutableStateOf(false) }
     var startVoice by rememberSaveable(voiceOnOpen) { mutableStateOf(voiceOnOpen) }
-    var settings by remember { mutableStateOf(false) }
     var recording by remember { mutableStateOf(false) }
     val ip = remember(localIp) { localIp.assistantSummary() }
     val height = LocalConfiguration.current.screenHeightDp
@@ -75,7 +72,7 @@ internal fun AssistantSheet(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(if (model.history) "历史对话" else "MyDesk AI", Modifier.weight(1f),
+                Text(if (model.history) "历史对话" else "MyAgent", Modifier.weight(1f),
                     style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                 if (model.history) {
                     IconButton(onClick = { model.clear() }, enabled = !model.busy) {
@@ -87,10 +84,7 @@ internal fun AssistantSheet(
                         Text(if (full) "收起" else "展开")
                     }
                 }
-                IconButton(onClick = { settings = true }, enabled = !recording && !model.busy) {
-                    Icon(Icons.Default.Settings, "AI 设置")
-                }
-                IconButton(onClick = close) { Icon(Icons.Default.Close, if (model.history) "返回对话" else "关闭助手") }
+                IconButton(onClick = close) { Icon(Icons.Default.Close, if (model.history) "返回对话" else "关闭 MyAgent") }
             }
             if (model.history) {
                 AssistantHistory(model.sessions, model.busy, model::open, Modifier.weight(1f))
@@ -103,8 +97,11 @@ internal fun AssistantSheet(
                 )
             }
             if (model.busy) {
-                LinearProgressIndicator(Modifier.fillMaxWidth())
-                Text(model.progress, style = MaterialTheme.typography.bodySmall)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp)
+                    Text(model.progress, style = MaterialTheme.typography.bodySmall)
+                }
             } else if (model.error.isNotEmpty()) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(model.error, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
@@ -120,29 +117,15 @@ internal fun AssistantSheet(
                 if (model.lines.isEmpty() && model.draft.isEmpty() && !recording && !model.busy) {
                     AssistantExamples { model.draft = it }
                 }
-                Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                    Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        DeskTextField(
-                            model.draft, { model.draft = it }, modifier = Modifier.fillMaxWidth().testTag("assistant-draft"),
-                            placeholder = { Text("输入指令，或使用语音") }, maxLines = if (height < 550) 2 else 4,
-                            enabled = !model.busy && !recording
-                        )
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically) {
-                            AssistantVoice(model, ip, startVoice && !model.busy, { startVoice = false }) { recording = it }
-                            DeskButton(onClick = { model.send(ip) },
-                                enabled = !model.busy && !recording && model.draft.isNotBlank()) { Text("发送") }
-                        }
-                    }
-                }
+                AssistantVoiceComposer(model, ip, startVoice && !model.busy, { startVoice = false }) { recording = it }
                 if (model.lines.isEmpty() && !recording && height >= 550) {
-                    Text("按住说话，松开发送。点按录音，再次点按可编辑文字。", style = MaterialTheme.typography.bodySmall,
+                    Text("轻点录音，再点转文字 · 按住说话，松开发送", style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.align(Alignment.CenterHorizontally),
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
     }
-    if (settings) AssistantSettingsSheet(graph) { settings = false }
 }
 
 @Composable

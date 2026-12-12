@@ -53,7 +53,9 @@ internal fun widgetSummary(state:HomeState,now:Instant):WidgetSummary {
         reminder.status in setOf("pending","snoozed") &&
             runCatching {Instant.parse(reminder.remindAt)<=now}.getOrDefault(false)
     }.mapTo(mutableSetOf()) {it.id}
-    val pending=snapshot.rows("attention").count {it.text("kind")!="reminder" || it.text("id") in due}
+    val pending=snapshot.rows("attention").count {
+        !state.acknowledging(it.text("ack_token","")) && (it.text("kind")!="reminder" || it.text("id") in due)
+    }
     val mail=snapshot.obj("feeds").obj("mail").obj("data")
     val accounts=mail.rows("accounts")
     val visible=accounts.flatMap {it.rows("items")}.ifEmpty {mail.rows("items")}

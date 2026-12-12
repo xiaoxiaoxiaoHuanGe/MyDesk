@@ -7,6 +7,12 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.platform.testTag
+import kotlinx.coroutines.delay
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -65,7 +71,7 @@ class MainActivity: ComponentActivity() {
         if(desktopAction(intent)!=null || intent.hasExtra("reminder_id") || intent.hasExtra("event_id") || intent.getBooleanExtra("open_workbench",false))
             notificationLaunch=NotificationLaunch(Intent(intent),++launchSequence)
     }
-    private val notifyPermission=registerForActivityResult(ActivityResultContracts.RequestPermission()) { graph.perform { graph.scheduler.apply(graph.store.visible()); if(graph.state.value.authenticated) graph.sync() } }
+    private val notifyPermission=registerForActivityResult(ActivityResultContracts.RequestPermission()) { graph.perform("background:permission") { graph.scheduler.apply(graph.store.visible()); if(graph.state.value.authenticated) graph.sync() } }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState); enableEdgeToEdge()
         if(savedInstanceState == null || !savedInstanceState.getBoolean("notification_handled",true)) readNotification(intent)
@@ -84,7 +90,7 @@ class MainActivity: ComponentActivity() {
             }
             DeskAppTheme(state.skin,dark) {
                 Box(Modifier.fillMaxSize()) {
-                    if (!state.authenticated) LoginScreen(state) { server,user,password -> graph.perform { graph.login(server,user,password) } }
+                    if (!state.authenticated) LoginScreen(state) { server,user,password -> graph.perform("login") { graph.login(server,user,password) } }
                     else Workbench(state,graph,localIp,localIpModel::refresh,notify={ if (Build.VERSION.SDK_INT >= 33) notifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS) else openNotifications() },
                         exact={ if(Build.VERSION.SDK_INT >= 31) startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,Uri.parse("package:$packageName"))) },
                         settings={openNotifications()},open={ url -> openUrl(url) },notificationLaunch=notificationLaunch,onNotificationHandled={notificationLaunch=null})
@@ -94,7 +100,7 @@ class MainActivity: ComponentActivity() {
     }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); readNotification(intent) }
     override fun onSaveInstanceState(outState: Bundle) {outState.putBoolean("notification_handled",notificationLaunch == null);super.onSaveInstanceState(outState)}
-    override fun onStart() { super.onStart(); localIpModel.enter(); graph.startForeground(); graph.perform { graph.ready.await(); graph.scheduler.apply(graph.store.visible()) } }
+    override fun onStart() { super.onStart(); localIpModel.enter(); graph.startForeground(); graph.perform("background:schedule") { graph.ready.await(); graph.scheduler.apply(graph.store.visible()) } }
     override fun onStop() { if(!isChangingConfigurations) localIpModel.leave(); graph.stopForeground(); super.onStop() }
     private fun openNotifications() { startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,packageName)) }
     private fun openUrl(url: String) { val uri=Uri.parse(url); if (uri.scheme in setOf("https","http")) startActivity(Intent(Intent.ACTION_VIEW,uri)) }
@@ -109,7 +115,7 @@ class MainActivity: ComponentActivity() {
         item { DeskTextField(server,{server=it},label={Text("服务器地址")},placeholder={Text("https://电脑地址:8443")},singleLine=true,modifier=Modifier.fillMaxWidth(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Uri)) }
         item { DeskTextField(user,{user=it},label={Text("用户名")},singleLine=true,modifier=Modifier.fillMaxWidth()) }
         item { DeskTextField(password,{password=it},label={Text("密码")},singleLine=true,visualTransformation=PasswordVisualTransformation(),modifier=Modifier.fillMaxWidth(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password)) }
-        item { DeskButton(onClick={onLogin(server,user,password)},enabled=state.ready && !state.busy && server.isNotBlank() && password.isNotEmpty(),modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)) { Text(if(state.busy) "正在登录…" else "登录 MyDesk") } }
+        item { DeskButton(onClick={onLogin(server,user,password)},enabled=state.ready && "login" !in state.operations && server.isNotBlank() && password.isNotEmpty(),modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)) { Text(if("login" in state.operations) "正在登录…" else "登录 MyDesk") } }
         item { if (state.message.isNotEmpty()) Text(state.message,color=MaterialTheme.colorScheme.error); Text("连接你的 MyDesk 服务，账号与电脑工作台共用。",style=MaterialTheme.typography.bodySmall) }
     }
 }
@@ -143,6 +149,10 @@ class MainActivity: ComponentActivity() {
     LaunchedEffect(history,historyTask) {if(history) historyModel.open(historyTask) else historyModel.clear()}
     DisposableEffect(historyModel) {onDispose {historyModel.clear()}}
     var pendingScroll by remember {mutableStateOf<NotificationTarget?>(null)}
+    var checkingItems by remember { mutableIntStateOf(0) }
+    var refreshingIp by remember { mutableStateOf(false) }
+    LaunchedEffect(localIp.busy) { if (!localIp.busy) refreshingIp=false }
+    val refreshIp = { refreshingIp=true; refreshLocalIp() }
     var focusMessage by remember {mutableStateOf("")}
     var focusedReminder by rememberSaveable {mutableStateOf("")}
     var detailReminderId by rememberSaveable {mutableStateOf<String?>(null)}
@@ -259,7 +269,7 @@ class MainActivity: ComponentActivity() {
         if(tab!=destination) return@LaunchedEffect
         val index=when(target.section) {
             NotificationSection.REMINDERS->state.reminders.indexOfFirst {it.id==target.reference}.let {
-                if(it<0) {focusMessage="该提醒已被处理或尚未同步";0} else it+2
+                if(it<0) {focusMessage="该提醒已被处理或尚未同步";0} else it+1
             }
             NotificationSection.TASKS,NotificationSection.MAIL,NotificationSection.INBOX->2
             NotificationSection.SERVERS->3
@@ -274,32 +284,42 @@ class MainActivity: ComponentActivity() {
     if(assistant) AssistantSheet(graph,localIp,voice,onOpenSteps={assistant=false;openSteps()}) {assistant=false;voice=false}
     if(showIp) DeskModalSheet({showIp=false}) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal=16.dp,vertical=12.dp)) {
-            LocalIpCard(localIp,timezone,refreshLocalIp)
+            LocalIpCard(localIp,timezone,refreshIp)
         }
     }
     if(inboxOpen) InboxSheet(graph,snapshot,{inboxOpen=false;inboxReference=null},inboxReference)
     if(sourcesOpen) NotificationSourcesSheet(graph,{sourcesOpen=false})
     openedMail?.let {mail->MailDetailSheet(graph,mail,timezone,open) {openedMail=null}}
     val detailReminder=state.reminders.firstOrNull {it.id == detailReminderId}
-    val command: (String,JsonObject)->Unit={action,payload->graph.perform { graph.command(action,payload) }}
+    val command: (String,JsonObject)->Unit={action,payload->
+        val key=when {
+            action.startsWith("wxstep/")->"steps"
+            action=="reminder/repeat"->"reminder:"+payload.text("id")
+            else->action
+        }
+        graph.perform(key) { graph.command(action,payload) }
+    }
     val scanQr=rememberQrLoginScanner(state.server,graph::previewQrLogin,graph::confirmQrLogin)
-    val snackbar=remember {SnackbarHostState()}
-    LaunchedEffect(state.notice) {
-        val notice=state.notice
-        if(notice.isNotBlank()) {
-            snackbar.showSnackbar(notice,duration=SnackbarDuration.Short)
-            graph.dismissNotice(notice)
+    val context=LocalContext.current
+    val feedback=focusMessage.ifBlank {state.message.ifBlank {state.notice}}
+    LaunchedEffect(feedback) {
+        if(feedback.isBlank()) return@LaunchedEffect
+        Toast.makeText(context,feedback,Toast.LENGTH_SHORT).show()
+        when {
+            focusMessage==feedback->focusMessage=""
+            state.message==feedback->graph.dismissMessage(feedback)
+            else->graph.dismissNotice(feedback)
         }
     }
     if(newReminder) {
-        DeskModalSheet(onDismissRequest={if(!state.busy) newReminder=false}) {
+        val creating="new-reminder" in state.operations
+        DeskModalSheet(onDismissRequest={if(!creating) newReminder=false}) {
             Column(Modifier.verticalScroll(rememberScrollState()).imePadding().padding(16.dp)) {
                 Text("新建提醒",style=MaterialTheme.typography.titleLarge)
-                if(state.message.isNotBlank()) Text(state.message,color=MaterialTheme.colorScheme.primary)
                 fun submit(title:String,time:String,repeat:ReminderRepeat?) {
                     pageScope.launch {
                         var success=false
-                        graph.perform {
+                        graph.perform("new-reminder") {
                             graph.command("reminder/create",buildJsonObject {
                                 put("title",title);put("time",time)
                                 if(repeat!=null) put("repeat",deskJson.encodeToJsonElement(ReminderRepeat.serializer(),repeat))
@@ -308,15 +328,20 @@ class MainActivity: ComponentActivity() {
                         }.join()
                         if(success) {
                             newReminder=false
-                            snackbar.showSnackbar("已创建提醒")
+                            focusMessage="已创建提醒"
                         }
                     }
                 }
-                ReminderForm(state.busy,timezone,createRepeat={title,time,repeat->submit(title,time,repeat)}) {title,time->submit(title,time,null)}
+                ReminderForm(creating,timezone,createRepeat={title,time,repeat->submit(title,time,repeat)}) {title,time->submit(title,time,null)}
             }
         }
     }
-    Scaffold(containerColor=Color.Transparent,snackbarHost={SnackbarHost(snackbar)},bottomBar={
+    val primary=!showSettings && !history && !showSteps && section.isEmpty()
+    Scaffold(containerColor=Color.Transparent,floatingActionButton={
+        if(primary && tab==DeskPage.REMINDERS && !newReminder && !assistant) {
+            NewReminderButton { newReminder=true }
+        }
+    },bottomBar={
         Column {
             if(state.queued>0 || state.realtimeStatus!=RealtimeStatus.CONNECTED) Surface(color=MaterialTheme.colorScheme.surfaceContainerLow) {
                 Column(Modifier.fillMaxWidth().padding(horizontal=20.dp,vertical=6.dp)) {
@@ -331,15 +356,7 @@ class MainActivity: ComponentActivity() {
         }
     }) { padding ->
         val content=Modifier.fillMaxSize().padding(padding).imePadding()
-        val showStatus=state.message.isNotBlank() || focusMessage.isNotEmpty() || state.busy
-        val statusView:@Composable ()->Unit={
-            if(showStatus) Column(Modifier.padding(horizontal=18.dp,vertical=4.dp)) {
-                if(state.message.isNotBlank()) Text(state.message,color=MaterialTheme.colorScheme.primary)
-                if(focusMessage.isNotEmpty()) Text(focusMessage,color=MaterialTheme.colorScheme.primary)
-                if(state.busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top=6.dp))
-            }
-        }
-        if(showSettings || history || showSteps || section.isNotEmpty()) {
+        if(!primary) {
             Column(content) {
                 val title=when {
                     history->"任务历史"
@@ -349,10 +366,9 @@ class MainActivity: ComponentActivity() {
                 }
                 SubpageTitle(title,::goBack)
                 if(showSteps) {
-                    StepsPage(snapshot,state.busy,state.message,stepsSection,{stepsSection=it},command,
+                    StepsPage(snapshot,"steps" in state.operations,"",stepsSection,{stepsSection=it},command,
                         graph::loadStepHistory,open,navigationKey=stepsNavigation,showTitle=false)
                 } else {
-                    statusView()
                     val detailList=key(section) {rememberLazyListState()}
                     LazyColumn(Modifier.fillMaxSize(),state=when {
                         history->historyList
@@ -362,7 +378,6 @@ class MainActivity: ComponentActivity() {
                         contentPadding=PaddingValues(18.dp),verticalArrangement=Arrangement.spacedBy(14.dp)) {
                         if(history) {
                             if(historyState.error.isNotEmpty()) item {Text(historyState.error,color=MaterialTheme.colorScheme.error);TextButton({if(historyState.rows.isEmpty()) historyModel.open(historyTask) else historyModel.loadMore()},enabled=!historyState.busy) {Text("重试")}}
-                            if(historyState.busy) item {LinearProgressIndicator(Modifier.fillMaxWidth())}
                             if(!historyState.busy && historyState.error.isEmpty() && historyState.rows.isEmpty()) item {Text("该范围内暂无历史记录")}
                             items(historyState.rows,key={it.text("id")}) { row -> DeskCard(row.text("task_name")) { Text(status(row.text("status"))); Text(row.text("message")); Text(date(row.text("timestamp"),timezone),style=MaterialTheme.typography.bodySmall) } }
                             if(historyState.hasMore) item { TextButton(historyModel::loadMore,enabled=!historyState.busy) { Text("加载更早记录") } }
@@ -370,21 +385,21 @@ class MainActivity: ComponentActivity() {
                           "自动任务"->item {WorkbenchTaskCard(snapshot.rows("tasks"),timezone,{businessDetail=NotificationSection.TASKS to it},{historyTask=null;history=true})}
                           "服务器"->item {ServerCard(snapshot,timezone)}
                           "网络监控"->item {NetworkCard(snapshot,timezone)}
-                          "账号与设备"->item { AccountSettingsCard(state.server,state.deviceName,state.busy || settingsState.busy,state.syncing,
-                                sync={graph.perform {graph.syncAll();settingsModel.reload().join()}},logout={logout=true},
-                                rename=settingsModel::renameDevice,changePassword={current,password->graph.perform {graph.changePassword(current,password)}},
+                          "账号与设备"->item { AccountSettingsCard(state.server,state.deviceName,settingsState.busy || "account" in state.operations,state.syncing,
+                                sync={graph.perform("sync/all") {graph.syncAll();settingsModel.reload().join()}},logout={logout=true},
+                                rename=settingsModel::renameDevice,changePassword={current,password->graph.perform("account") {graph.changePassword(current,password)}},
                                 error=if(settingsState.failed) settingsState.message else "",passwordError=state.message,scan=scanQr) }
                           "通知与后台接收"->{
                             item { NotificationSettings(graph,state,notify,exact,settings) }
                             item { BackgroundReceiveSettings(graph,state,notify,settings) }
                             item { NotificationAccessCard(snapshot.obj("inbox").text("unread","0"),{sourcesOpen=true},{inboxOpen=true}) }
                           }
-                          "工作台与监控"->item { WorkbenchSettings(settingsState.config,state.busy || settingsState.busy,settingsModel::save,if(settingsState.failed) settingsState.message else "") }
-                          "服务接入"->item { IntegrationSettings(settingsState.config,state.busy || settingsState.busy,settingsModel::save,if(settingsState.failed) settingsState.message else "",checkTask=settingsModel::checkGitHubTask,feedback=settingsState.message,checkService=settingsModel::checkService) }
-                          "备份与恢复"->item { BackupSettings(graph,settingsModel::reload,enabled=!state.busy && !settingsState.busy) }
+                          "工作台与监控"->item { WorkbenchSettings(settingsState.config,settingsState.busy,settingsModel::save,if(settingsState.failed) settingsState.message else "") }
+                          "服务接入"->item { IntegrationSettings(settingsState.config,settingsState.busy,settingsModel::save,if(settingsState.failed) settingsState.message else "",checkTask=settingsModel::checkGitHubTask,feedback=settingsState.message,checkService=settingsModel::checkService) }
+                          "备份与恢复"->item { BackupSettings(graph,settingsModel::reload,enabled=!settingsState.busy) }
                           else->{
                             item {WorkbenchLink("外观主题",deskSkinTitle(state.skin)) {appearance=true}}
-                            item {WorkbenchLink("AI 助手","模型、服务器代理与语音") {assistantSettings=true}}
+                            item {WorkbenchLink("MyAgent","模型、服务器代理与语音") {assistantSettings=true}}
                             item {WorkbenchLink("服务接入","邮箱、GitHub、服务器与网络") {section="服务接入"}}
                             item {WorkbenchLink("通知与后台接收","通知来源、提醒权限与后台服务") {section="通知与后台接收"}}
                             item {WorkbenchLink("工作台与监控","时区与同步设置") {section="工作台与监控"}}
@@ -403,33 +418,28 @@ class MainActivity: ComponentActivity() {
                 val daily=snapshot.obj("daily_quote")
                 val quoteUrl=daily.text("url","").takeIf {it.startsWith("https://hitokoto.cn/")}
                 val credit=listOf(daily.text("author",""),daily.text("source",""),"一言").filter {it.isNotBlank()}.distinct().joinToString(" · ")
-                LazyColumn(Modifier.fillMaxSize(),state=listStates[page],contentPadding=PaddingValues(horizontal=18.dp,vertical=14.dp),
+                LazyColumn(Modifier.fillMaxSize(),state=listStates[page],
+                    contentPadding=PaddingValues(start=18.dp,end=18.dp,top=14.dp,bottom=if(page==DeskPage.REMINDERS) 96.dp else 14.dp),
                     verticalArrangement=Arrangement.spacedBy(14.dp)) {
                     item(key="header") {
                         if(workbench) DeskHeader("MyDesk",daily.text("text","").ifBlank {"把今天的事情，安静地安排好。"},
                             quoteCredit=if(quoteUrl!=null) credit else "",onQuoteClick=quoteUrl?.let {url->{open(url)}},
-                            onAppearance={appearance=true},onSettings={showSettings=true},footer={
-                                IpSummary(localIp,refreshLocalIp) {showIp=true}
+                            footer={
+                                IpSummary(localIp,refreshIp) {showIp=true}
                             })
-                        else PageTitle(DeskPage.titles[page],{appearance=true},{showSettings=true})
-                        statusView()
+                        else PageTitle(page,{appearance=true},{showSettings=true})
                     }
                     when(page) {
                         DeskPage.REMINDERS->{
-                            item {Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                                DeskButton({newReminder=true},modifier=Modifier.weight(1f)) {
-                                    Icon(Icons.Default.Add,null);Text("新建提醒")
-                                }
-                                DeskOutlinedButton({voice=false;assistant=true},modifier=Modifier.weight(1f)) {
-                                    Text("AI 助手")
-                                }
-                            }}
                             items(state.reminders,key={"reminder:"+it.id}) {reminder->
-                                ReminderCard(reminder,timezone,state.busy,reminder.id==focusedReminder,detail={detailReminderId=reminder.id}) {
-                                    action,minutes->graph.perform {graph.action(reminder,action,minutes)}
+                                ReminderCard(reminder,timezone,state.editingReminder(reminder.id),reminder.id==focusedReminder,detail={detailReminderId=reminder.id}) {
+                                    action,minutes->graph.perform("reminder:"+reminder.id) {graph.action(reminder,action,minutes)}
                                 }
                             }
-                            if(state.reminders.isEmpty()) item {DeskCard("暂无提醒") { Text("新建提醒，或让 AI 助手帮你安排。") }}
+                            if(state.reminders.isEmpty()) item {
+                                Text("暂无提醒",Modifier.fillMaxWidth().padding(top=32.dp),
+                                    textAlign=androidx.compose.ui.text.style.TextAlign.Center,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
                         DeskPage.WORKBENCH->{
                             val now=Instant.now()
@@ -438,13 +448,15 @@ class MainActivity: ComponentActivity() {
                                     runCatching {Instant.parse(reminder.remindAt)<=now}.getOrDefault(false)
                             }.associateBy {it.id}
                             val entries=snapshot.rows("attention").filter {entry->
-                                entry.text("kind")!="reminder" || entry.text("id") in remindersById
+                                !state.acknowledging(entry.text("ack_token","")) &&
+                                    (entry.text("kind")!="reminder" || entry.text("id") in remindersById)
                             }
-                            item { WorkbenchAttentionCard(entries,state.snapshot != null,busy=state.busy,
-                                onAcknowledge={entry->command("attention/acknowledge",buildJsonObject {put("token",entry.text("ack_token"))})},
-                                completeReminder={entry->remindersById[entry.text("id")]?.let {graph.perform {graph.action(it,"complete")}}},
-                                canComplete={entry->entry.text("id") in remindersById}) {entry->
+                            item { WorkbenchAttentionCard(entries,state.snapshot != null,
+                                onAcknowledge={entry->graph.acknowledge(entry.text("ack_token",""))},
+                                completeReminder={entry->remindersById[entry.text("id")]?.let {graph.perform("reminder:"+it.id) {graph.action(it,"complete")}}},
+                                canComplete={entry->entry.text("id") in remindersById && !state.editingReminder(entry.text("id"))}) {entry->
                                 pageScope.launch {
+                                    checkingItems++
                                     try {
                                         graph.sync()
                                         val fresh=graph.state.value.snapshot ?: snapshot
@@ -460,7 +472,13 @@ class MainActivity: ComponentActivity() {
                                                 else->{attentionDestination=d;if(d.text("type")=="settings") settingsModel.reload()}
                                             }
                                         }
-                                    }catch(error: Exception){focusMessage=error.message ?: "连接失败，请重试"}
+                                    }catch(cancel: kotlinx.coroutines.CancellationException) {
+                                        throw cancel
+                                    }catch(error: Exception) {
+                                        focusMessage=error.message ?: "连接失败，请重试"
+                                    }finally {
+                                        checkingItems--
+                                    }
                                 }
                             } }
                             item(key="filters") { FeedFilters(filter) {filter=it;mailbox=""} }
@@ -503,16 +521,21 @@ class MainActivity: ComponentActivity() {
                 }
             }
         }
+        val loading=state.busy || refreshingIp || checkingItems>0 || (history && historyState.busy) ||
+            (showSettings && settingsState.busy)
+        if(loading && !newReminder && !assistant && !appearance && !showIp) {
+            Box(content,contentAlignment=Alignment.BottomCenter) { WorkbenchProgress() }
+        }
     }
     attentionDestination?.let {destination->
         val section=destination.text("section");val close={attentionDestination=null}
         val config=settingsState.config
-        if(destination.text("type")=="network") AttentionNetworkSheet(snapshot,destination.text("id"),state.busy,{command("sync/all",buildJsonObject {})},close)
+        if(destination.text("type")=="network") AttentionNetworkSheet(snapshot,destination.text("id"),"sync/all" in state.operations,{command("sync/all",buildJsonObject {})},close)
         else if(config!=null) key(section,destination.text("id")) {
             when(section) {
-                "mail","servers"->MultiServiceSettings(section=="mail",config,state.busy||settingsState.busy,settingsModel::save,close,settingsState.message,settingsModel::checkService,destination.text("id").takeIf {it.isNotBlank()})
-                "github"->GitHubTaskSettings(config,state.busy||settingsState.busy,settingsModel::save,close,settingsModel::checkGitHubTask,settingsState.message,destination.text("id").takeIf {it.isNotBlank()})
-                "network"->NetworkSettings(config,state.busy||settingsState.busy,settingsModel::save,close,settingsState.message)
+                "mail","servers"->MultiServiceSettings(section=="mail",config,settingsState.busy,settingsModel::save,close,settingsState.message,settingsModel::checkService,destination.text("id").takeIf {it.isNotBlank()})
+                "github"->GitHubTaskSettings(config,settingsState.busy,settingsModel::save,close,settingsModel::checkGitHubTask,settingsState.message,destination.text("id").takeIf {it.isNotBlank()})
+                "network"->NetworkSettings(config,settingsState.busy,settingsModel::save,close,settingsState.message)
                 else->AlertDialog(onDismissRequest=close,title={Text("手机通知")},text={Column {NotificationSettings(graph,state,notify,exact,settings)}},confirmButton={TextButton(close) {Text("关闭")}})
             }
         } else AlertDialog(onDismissRequest=close,title={Text("读取接入设置")},text={Text(if(settingsState.failed) settingsState.message else "正在读取…")},confirmButton={TextButton({settingsModel.reload()}) {Text("重试")}},dismissButton={TextButton(close) {Text("关闭")}})
@@ -524,12 +547,12 @@ class MainActivity: ComponentActivity() {
         else LaunchedEffect(value) {businessDetail=null;focusMessage="该事项已移除，已更新列表"}
     }
     detailReminder?.let {reminder->
-        ReminderDetailSheet(reminder,timezone,state.busy,onDismiss={detailReminderId=null},onRepeat={repeat->
+        ReminderDetailSheet(reminder,timezone,state.editingReminder(reminder.id),onDismiss={detailReminderId=null},onRepeat={repeat->
             command("reminder/repeat",buildJsonObject {put("id",reminder.id);put("revision",reminder.revision);put("repeat",deskJson.encodeToJsonElement(ReminderRepeat.serializer(),repeat))})
             detailReminderId=null
         }) {current,action,minutes->
             detailReminderId=null
-            graph.perform {graph.action(current,action,minutes)}
+            graph.perform("reminder:"+current.id) {graph.action(current,action,minutes)}
         }
     }
     if(logout) AlertDialog(onDismissRequest={logout=false},title={Text("退出 MyDesk？")},text={Text((if(state.queued > 0) "有 ${state.queued} 项操作尚未同步。退出会丢弃这些操作，并清理本机提醒与缓存。" else "退出后将清理本机提醒和缓存。")+"\n\n服务器保存的任务、Token 和其他配置会保留，重新登录后恢复。")},confirmButton={TextButton({logout=false; graph.perform { graph.logout() }}) {Text("退出")}},dismissButton={TextButton({logout=false}) {Text("继续使用")}})
@@ -664,12 +687,42 @@ class MainActivity: ComponentActivity() {
 internal fun date(value: String,zone: String): String = runCatching { DateTimeFormatter.ofPattern("MM-dd HH:mm").withZone(ZoneId.of(zone)).format(Instant.parse(value)) }.getOrDefault("尚未同步")
 internal fun status(value: String) = mapOf("pending" to "等待提醒","snoozed" to "已延后","completed" to "已完成","failed" to "失败","warning" to "需留意","unknown" to "未知","success" to "成功","running" to "执行中","queued" to "排队中","dispatching" to "提交中","tracking_error" to "跟踪异常","up" to "在线","down" to "离线")[value] ?: value
 
-@Composable internal fun PageTitle(title:String,appearance:()->Unit,settings:()->Unit) {
-    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-        IconButton(appearance) { Icon(painterResource(R.drawable.desk_palette),"外观主题",tint=MaterialTheme.colorScheme.primary) }
-        Text(title,Modifier.weight(1f).semantics {heading()},style=MaterialTheme.typography.headlineSmall,
+@Composable internal fun NewReminderButton(onClick:()->Unit) {
+    FloatingActionButton(
+        onClick=onClick,
+        modifier=Modifier.padding(end=5.dp,bottom=6.dp).size(58.dp),
+        shape=CircleShape,
+        containerColor=MaterialTheme.colorScheme.primary,
+        contentColor=MaterialTheme.colorScheme.onPrimary
+    ) { Icon(Icons.Default.Add,"新建提醒",Modifier.size(30.dp)) }
+}
+
+@Composable internal fun WorkbenchProgress() {
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(300)
+        visible=true
+    }
+    if(visible) {
+        // No input handler on the overlay: taps go to the content underneath.
+        Box(Modifier.padding(bottom=16.dp).size(40.dp).shadow(4.dp,CircleShape)
+            .background(MaterialTheme.colorScheme.surface,CircleShape).testTag("workbench-progress"),
+            contentAlignment=Alignment.Center) {
+            CircularProgressIndicator(Modifier.size(22.dp),strokeWidth=2.5.dp)
+        }
+    }
+}
+
+@Composable internal fun PageTitle(page:Int,appearance:()->Unit,settings:()->Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically) {
+        if(page==DeskPage.TOOLS) IconButton(appearance) {
+            Icon(painterResource(R.drawable.desk_palette),"外观主题",tint=MaterialTheme.colorScheme.primary)
+        }
+        Text(DeskPage.titles[page],Modifier.weight(1f).semantics {heading()},style=MaterialTheme.typography.headlineSmall,
             textAlign=androidx.compose.ui.text.style.TextAlign.Center)
-        IconButton(settings) {Icon(Icons.Default.Settings,"设置",tint=MaterialTheme.colorScheme.primary)}
+        if(page==DeskPage.TOOLS) IconButton(settings) {
+            Icon(Icons.Default.Settings,"设置",tint=MaterialTheme.colorScheme.primary)
+        }
     }
 }
 

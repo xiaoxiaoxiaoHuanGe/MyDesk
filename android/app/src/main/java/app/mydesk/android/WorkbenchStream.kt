@@ -161,7 +161,7 @@ internal fun workbenchFeed(snapshot:JsonObject): List<FeedEntry> {
             else stepPlanLabel(row.text("status"))+" · 目标 "+row.obj("params").text("target")+" 步"
     }
     val subtitle=when(entry.kind) {
-        FeedKind.MAIL->row.text("account_name","").ifBlank {row.text("account_email","")}
+        FeedKind.MAIL->""
         FeedKind.NOTICE->row.text("summary","")
         FeedKind.CHECKINS->""
         else->row.text("message","")

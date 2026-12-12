@@ -1,6 +1,7 @@
 package app.mydesk.android
 
 import android.app.Application
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -9,6 +10,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -66,7 +68,7 @@ class MainPageInteractionTest {
     private fun assertPage(page: Int) {
         compose.runOnIdle {assertEquals(page,settled)}
         compose.onNodeWithText(listOf("工作台","提醒","工具")[page]).assertIsSelected()
-        compose.onNodeWithText("AI 助手").assertExists()
+        compose.onNodeWithText("MyAgent").assertExists()
     }
 
     @Test fun swipesAndBottomNavigationStayInSyncWithoutWrapping() {
@@ -116,5 +118,76 @@ class MainPageInteractionTest {
             swipe(center,center.copy(x=center.x+35f),durationMillis=600)
         }
         compose.waitForIdle();assertPage(2)
+    }
+
+    @Test fun reminderTitleOnlyShowsActionsOnTools() {
+        val page=mutableIntStateOf(DeskPage.REMINDERS)
+        compose.setContent {
+            MaterialTheme {
+                PageTitle(page.intValue,{},{})
+            }
+        }
+        compose.onNodeWithText("提醒").assertIsDisplayed()
+        compose.onNodeWithContentDescription("外观主题").assertDoesNotExist()
+        compose.onNodeWithContentDescription("设置").assertDoesNotExist()
+        compose.runOnIdle {page.intValue=DeskPage.TOOLS}
+        compose.onNodeWithContentDescription("外观主题").assertIsDisplayed()
+        compose.onNodeWithContentDescription("设置").assertIsDisplayed()
+    }
+
+    @Test fun navigationOpensMyAgentFromEveryPage() {
+        var opened=false
+        compose.setContent {
+            MaterialTheme { DeskMainTabs(DeskPage.REMINDERS,{},onAssistant={opened=true}) }
+        }
+        compose.onNodeWithText("MyAgent").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertTrue(opened) }
+    }
+
+    @Test fun floatingActionOpensReminderAndSpinnerLetsTapsThrough() {
+        var added=false
+        var tapped=false
+        val loading=mutableStateOf(false)
+        compose.setContent {
+            MaterialTheme {
+                Box(Modifier.width(320.dp).height(360.dp).testTag("body")) {
+                    Box(Modifier.fillMaxSize().clickable { tapped=true })
+                    Box(Modifier.align(Alignment.BottomEnd)) { NewReminderButton { added=true } }
+                    if(loading.value) Box(Modifier.align(Alignment.BottomCenter)) { WorkbenchProgress() }
+                }
+            }
+        }
+        compose.onNodeWithContentDescription("新建提醒").performClick()
+        compose.runOnIdle {assertTrue(added)}
+        compose.mainClock.autoAdvance=false
+        try {
+            compose.runOnIdle {loading.value=true}
+            compose.mainClock.advanceTimeByFrame()
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(180)
+            compose.onNodeWithTag("workbench-progress").assertDoesNotExist()
+            compose.mainClock.advanceTimeBy(200)
+        } finally {
+            compose.mainClock.autoAdvance=true
+        }
+        compose.waitUntil(timeoutMillis=3_000) {
+            compose.onNodeWithTag("workbench-progress").isDisplayed()
+        }
+        val bounds=compose.onNodeWithTag("workbench-progress").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val parent=compose.onNodeWithTag("body").fetchSemanticsNode().boundsInRoot
+        assertEquals(parent.center.x,bounds.center.x,1f)
+        compose.onNodeWithTag("body").performTouchInput {click(bounds.center-parent.topLeft)}
+        compose.runOnIdle {assertTrue(tapped)}
+        compose.runOnIdle {loading.value=false}
+        compose.onNodeWithTag("workbench-progress").assertDoesNotExist()
+    }
+
+    @Test fun acknowledgementIsScopedToOneIncidentWithoutGlobalProgress() {
+        val state=HomeState(operations=setOf("ack:abc"))
+        assertTrue(state.acknowledging("abc"))
+        assertFalse(state.acknowledging("other"))
+        assertFalse(state.busy)
+        assertFalse(state.editingReminder("r"))
+        assertTrue(state.copy(operations=state.operations+"steps").busy)
     }
 }

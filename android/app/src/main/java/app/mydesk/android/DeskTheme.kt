@@ -12,7 +12,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -219,7 +218,7 @@ private fun headerBackdrop(skin:String,dark:Boolean,colors:ColorScheme):Modifier
 
 @Composable internal fun DeskHeader(
     title:String,subtitle:String,connected:Boolean?=null,quoteCredit:String="",onQuoteClick:(()->Unit)?=null,
-    onAppearance:(()->Unit)?=null,onSettings:(()->Unit)?=null,footer:(@Composable ()->Unit)?=null
+    footer:(@Composable ()->Unit)?=null
 ) {
     val skin=LocalDeskSkin.current
     val colors=MaterialTheme.colorScheme
@@ -229,23 +228,14 @@ private fun headerBackdrop(skin:String,dark:Boolean,colors:ColorScheme):Modifier
         "paper" -> RoundedCornerShape(24.dp)
         else -> MaterialTheme.shapes.large
     }
-    val hasActions=onAppearance!=null || onSettings!=null
     Column(Modifier.fillMaxWidth().clip(corners)) {
         Box(Modifier.fillMaxWidth().then(headerBackdrop(skin,dark,colors))) {
             if(!dark && skin=="paper") Image(painterResource(R.drawable.mydesk_paper_header),
                 contentDescription=null,contentScale=ContentScale.Crop,modifier=Modifier.matchParentSize())
-            Column(Modifier.fillMaxWidth().padding(horizontal=if(hasActions) 8.dp else 22.dp,
-                vertical=if(hasActions) 8.dp else 22.dp),verticalArrangement=Arrangement.spacedBy(if(hasActions) 4.dp else 8.dp)) {
-                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                    if(onAppearance!=null) IconButton(onAppearance) {
-                        Icon(painterResource(R.drawable.desk_palette),"外观主题",tint=colors.primary)
-                    } else if(hasActions) Spacer(Modifier.width(48.dp))
-                    Text(title,modifier=Modifier.weight(1f).semantics {heading()},textAlign=TextAlign.Center,
-                        style=MaterialTheme.typography.headlineSmall,color=if(skin=="iris") colors.primary else colors.onSurface)
-                    if(onSettings!=null) IconButton(onSettings) {
-                        Icon(Icons.Default.Settings,"设置",tint=colors.primary)
-                    } else if(hasActions) Spacer(Modifier.width(48.dp))
-                }
+            Column(Modifier.fillMaxWidth().padding(horizontal=18.dp,vertical=if(footer==null) 22.dp else 14.dp),
+                verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                Text(title,modifier=Modifier.fillMaxWidth().semantics {heading()},textAlign=TextAlign.Center,
+                    style=MaterialTheme.typography.headlineSmall,color=if(skin=="iris") colors.primary else colors.onSurface)
                 if(subtitle.isNotEmpty()) Column(
                     Modifier.fillMaxWidth().then(if(onQuoteClick!=null) Modifier.heightIn(min=48.dp).clickable(onClickLabel="查看一言出处",onClick=onQuoteClick) else Modifier),
                     verticalArrangement=Arrangement.spacedBy(4.dp),horizontalAlignment=Alignment.CenterHorizontally) {
