@@ -37,6 +37,19 @@ class NativeNotificationTests(unittest.IsolatedAsyncioTestCase):
     def snapshot(self,status='down'):
         return {'reminders':[{'id':'r1','revision':'v1','title':'本地提醒'}], 'tasks':[], 'feeds':{'servers':{'data':{'items':[{'id':'s1','name':'VPS','status':status}]}}},'attention':[],'wxstep':None}
 
+    async def test_local_retry_is_silent_until_persistent_failure(self):
+        state=self.snapshot('unknown')
+        row=state['feeds']['servers']['data']['items'][0]
+        row.update(provider='local', retrying=True)
+        self.queue.capture(state,NOW)
+        await self.queue.drain(NOW)
+        self.assertFalse(self.sent)
+        row.update(retrying=False,error='本机采集连续失败')
+        self.queue.capture(state,NOW)
+        self.queue.capture(state,NOW)
+        await self.queue.drain(NOW)
+        self.assertEqual(len(self.sent),1)
+
     async def test_repeated_state_and_restart_do_not_resubmit_and_submit_is_not_receipt(self):
         self.queue.capture(self.snapshot(),NOW)
         await self.queue.drain(NOW)

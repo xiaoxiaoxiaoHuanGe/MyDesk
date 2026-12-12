@@ -47,6 +47,8 @@ def identity(kind, item):
     if kind == 'gmail_accounts':
         return item['username'].lower()
     if kind == 'server_sources':
+        if item['provider']=='local':
+            return ('local',)
         return item['provider'], item['url'].rstrip('/').lower()
     return item['owner'].lower(), item['repo'].lower(), item['workflow'], item['ref']
 

@@ -14,6 +14,7 @@ from .daily_quote import poll_quote,FALLBACK
 from .inbox import Inbox
 from .step_plans import StepPlans
 from .attention import actionable_attention
+from .host_metrics import HostMetricsError, host_metrics_available, poll_host_metrics
 
 
 GITHUB_POLL_SECONDS = 600
@@ -116,7 +117,8 @@ class Runtime:
         state['links'] = {'gmail': 'https://mail.google.com/', 'beszel': self.config.get('beszel', {}).get('public_url')}
         if self.notification_error:
             state['attention'].append(dict(kind='integration', id='notifications', title='手机通知', message=self.notification_error))
-        state['capabilities']={'random_steps':True,'app_updates':True,'inbox':True}
+        state['capabilities']={'random_steps':True,'app_updates':True,'inbox':True,
+                               'local_monitor':host_metrics_available()}
         state['inbox']=await self.executor(self.inbox.snapshot,now or now_utc())
         state['wxstep_plan']=await self.steps_db('snapshot')
         run=state['wxstep_plan']['run']
@@ -182,6 +184,14 @@ class Runtime:
             entries=mail_accounts(self.config) if kind=='mail' else server_sources(self.config) if kind=='servers' else {}
             spec=entries.get(key)
             if not spec:raise ValueError('请先保存此接入')
+            if kind=='servers' and spec['provider']=='local':
+                try:
+                    await poll_host_metrics()
+                except HostMetricsError:
+                    raise
+                except Exception:
+                    raise ValueError('无法读取 MyDesk 宿主机指标，请检查系统权限') from None
+                return dict(connected=True,message='本机监控正常，已读取宿主机指标')
             try:
                 if kind=='mail':await self.executor(poll_mail,spec)
                 elif spec['provider']=='1panel':await OnePanel(self.session,spec).poll()
@@ -371,10 +381,31 @@ class Runtime:
         items.sort(key=received,reverse=True)
         return dict(accounts=accounts,items=items[:3],unread=sum(row['unread'] or 0 for row in accounts),unread_complete=all('error' not in row for row in accounts))
 
+    async def _poll_host(self, key, spec, now):
+        identity = dict(id=key, source_id=key, provider='local', name=spec['name'], source_name=spec['name'])
+        try:
+            sample = await poll_host_metrics()
+            return [{**sample, **identity, 'updated_at':now.isoformat()}]
+        except Exception as exc:
+            reason = str(exc) if isinstance(exc,HostMetricsError) else '无法读取系统指标'
+        # Retain the actual measurement time, including across a service restart.
+        previous = await self.db('feed_data','servers')
+        last = next((row for row in previous.get('items',[])
+                     if row.get('id') == key and row.get('provider') == 'local'), {})
+        failures = last.get('consecutive_failures',0) + 1
+        result = dict(status='unknown', cpu=None, ram=None, disk=None, updated_at=None)
+        result.update(last)
+        result.update(identity, consecutive_failures=failures, retrying=failures<3)
+        if failures>=3:
+            result.update(status='unknown', error='本机监控连续采集失败，'+reason)
+        return [result]
+
     async def poll_servers(self,now):
         semaphore=asyncio.Semaphore(4)
         async def poll(key,spec):
             async with semaphore:
+                if spec['provider']=='local':
+                    return await self._poll_host(key,spec,now)
                 try:
                     if spec['provider']=='1panel':items=[await OnePanel(self.session,spec).poll()]
                     else:items=(await (self.beszel if key=='legacy' and self.beszel else Beszel(self.session,spec)).poll())['items']

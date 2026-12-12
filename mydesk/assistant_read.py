@@ -66,7 +66,8 @@ async def read_source(rt, turn, source, ip):
         feed=feeds.get('servers',{})
         items=feed.get('data',{}).get('items',[])
         return dict(updated_at=feed.get('updated_at'),stale=feed.get('stale'),
-                    items=[_only(r,'name','status','cpu','ram','disk','updated_at') for r in items[:40]])
+                    items=[_only(r,'name','status','cpu','ram','disk','load','network','uptime',
+                                 'updated_at','retrying','error') for r in items[:40]])
     if source=='network':
         feed=feeds.get('network',{})
         data=feed.get('data',{})

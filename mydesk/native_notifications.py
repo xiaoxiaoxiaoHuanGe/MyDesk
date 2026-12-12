@@ -89,8 +89,13 @@ class NativeNotifications:
             observed.append(('integration:'+name,str(problem),notice))
             if name=='servers':
                 for server in data.get('items',[]):
+                    if server.get('retrying'):
+                        continue
                     state=server.get('status','unknown')
-                    notice=('alert','alerts',server.get('name') or '服务器','服务器离线' if state=='down' else '服务器状态未知',str(server['id']),state) if state!='up' else None
+                    reason='服务器离线' if state=='down' else '服务器状态未知'
+                    if server.get('provider')=='local' and server.get('error'):
+                        reason=server['error']
+                    notice=('alert','alerts',server.get('name') or '服务器',reason,str(server['id']),state) if state!='up' else None
                     observed.append(('server:'+str(server['id']),state,notice))
             if name=='network' and data:
                 for node in [{'name':'Internet','online':data.get('online')},*data.get('nodes',[])]:

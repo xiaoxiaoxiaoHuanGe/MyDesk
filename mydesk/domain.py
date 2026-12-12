@@ -252,6 +252,11 @@ class Desk:
         with self.connect() as db:
             db.execute('INSERT OR REPLACE INTO feeds VALUES (?,?,?)', (name, json.dumps(data, ensure_ascii=False), stamp(now)))
 
+    def feed_data(self, name):
+        with self.connect() as db:
+            row = db.execute('SELECT data FROM feeds WHERE name=?', (name,)).fetchone()
+        return json.loads(row['data']) if row else {}
+
     def remove_feed(self,name):
         with self.connect() as db:
             db.execute('DELETE FROM feeds WHERE name=?',(name,))
@@ -337,7 +342,7 @@ class Desk:
                 continue
             if name == 'servers':
                 for server in data.get('items', []):
-                    if server['status'] != 'up':
+                    if server['status'] != 'up' and not server.get('retrying'):
                         attention.append(dict(kind='server', id=server['id'], title=server['name'], message=server.get('error') or ('服务器离线' if server['status'] == 'down' else '服务器状态未知')))
             elif name == 'network':
                 if data.get('online') is False:

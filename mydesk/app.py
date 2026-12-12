@@ -17,6 +17,7 @@ from .app_updates import AppUpdates
 from .inbox import IncomingError
 from .auth import Auth
 from .assistant import Assistant
+from .host_metrics import host_metrics_available
 from .config import Settings,mail_accounts,server_sources
 from .domain import Desk
 from .providers import GitHub, Beszel
@@ -313,7 +314,9 @@ def create_app(directory, scheduling=True, trusted_proxies=()):
         return socket
 
     async def get_settings(request):
-        return web.json_response(settings.public())
+        public = settings.public()
+        public['capabilities'] = {'local_monitor':host_metrics_available()}
+        return web.json_response(public)
 
     async def reset_runtime(rt, incoming):
         rt.config={**settings.value,'notify_targets':[]}
