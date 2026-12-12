@@ -17,7 +17,8 @@ val Context.graph: AppGraph get()=(applicationContext as MyDeskApp).graph
 data class HomeState(val snapshot: JsonObject?=null,val reminders: List<Reminder> = emptyList(),val queued: Int=0,
     val server: String="",val theme: String="system",val authenticated: Boolean=false,val connected: Boolean=false,
     val ready: Boolean=false,val busy: Boolean=false,val message: String="",val pushStatus: JsonObject?=null,val deviceName: String="",val syncing: Boolean=false,val realtimeConnected: Boolean=false,
-    val realtimeStatus: RealtimeStatus=RealtimeStatus.CONNECTING,val notice: String="")
+    val realtimeStatus: RealtimeStatus=RealtimeStatus.CONNECTING,val notice: String="",
+    val skin: String="paper",val seenMessages: Set<String> = emptySet())
 
 class AppGraph(val context: Context,val prefs: AppPrefs=AppPrefs(context)) {
     val scope=CoroutineScope(SupervisorJob()+Dispatchers.IO)
@@ -31,6 +32,7 @@ class AppGraph(val context: Context,val prefs: AppPrefs=AppPrefs(context)) {
     val repo=DeskRepository(context,store,{client?.takeIf { it.vault.cookie.isNotEmpty() }},{phone.device},scheduler,{phone.deviceName})
     val push=NativePush(context,{client?.takeIf { it.vault.cookie.isNotEmpty() }},{phone.device},store,scheduler,repo.inboxNotifications)
     internal val updates=AppUpdateController(context,scope,{client?.takeIf {state.value.authenticated}},{invalidateSession(it)})
+    private val readStore=context.getSharedPreferences("workbench_seen",Context.MODE_PRIVATE)
     val ready=CompletableDeferred<Unit>()
     private var activityVisible=false
     private val realtime=RealtimeConnection(scope,http,{client?.takeIf {state.value.authenticated && it.vault.cookie.isNotEmpty()}},
@@ -39,6 +41,7 @@ class AppGraph(val context: Context,val prefs: AppPrefs=AppPrefs(context)) {
     internal val backgroundReceiving=BackgroundReceiving(context,{state.value.authenticated},realtime::background)
     private val manualSyncLock=kotlinx.coroutines.sync.Mutex()
     init {
+        DeskWidget.observe(this)
         scope.launch {
             prefs.initialize()
             prefs.flow.collect { value ->
@@ -46,7 +49,9 @@ class AppGraph(val context: Context,val prefs: AppPrefs=AppPrefs(context)) {
                 phone=value
                 if(changed) updates.reset()
                 if (changed || client == null) client=value.server.takeIf { it.isNotEmpty() }?.let { MyDeskApi(it,SecureVault(context,it),http) }
-                mutable.update { it.copy(server=value.server,theme=value.theme,deviceName=value.deviceName,ready=true,authenticated=client?.vault?.cookie?.isNotEmpty() == true) }
+                val seen=readStore.getStringSet("read",emptySet()).orEmpty().toSet()
+                mutable.update { it.copy(server=value.server,theme=value.theme,skin=value.skin,seenMessages=seen,
+                    deviceName=value.deviceName,ready=true,authenticated=client?.vault?.cookie?.isNotEmpty() == true) }
                 if (!ready.isCompleted) ready.complete(Unit)
                 realtime.refresh()
             }
@@ -70,7 +75,7 @@ class AppGraph(val context: Context,val prefs: AppPrefs=AppPrefs(context)) {
         ready.await()
         updates.reset()
         val base=InputRules.server(server)
-        if (base != phone.server) { stopSessionConnection(); repo.endSession {push.clear()} }
+        if (base != phone.server) { resetReadState(); stopSessionConnection(); repo.endSession {push.clear()} }
         val api=MyDeskApi(base,SecureVault(context,base),http)
         api.login(username,password)
         phone=phone.copy(server=base); client=api
@@ -84,6 +89,7 @@ class AppGraph(val context: Context,val prefs: AppPrefs=AppPrefs(context)) {
     suspend fun logout() {
         ready.await(); updates.reset(); stopSessionConnection()
         mutable.update {it.copy(authenticated=false,connected=false)}
+        resetReadState()
         WorkManager.getInstance(context).cancelAllWorkByTag("mydesk-sync")
         push.clear()
         repo.endSession {
@@ -135,6 +141,7 @@ class AppGraph(val context: Context,val prefs: AppPrefs=AppPrefs(context)) {
     private suspend fun invalidateSession(error: ApiError) {
         updates.reset()
         mutable.update {it.copy(authenticated=false,connected=false)}
+        resetReadState()
         withContext(NonCancellable) {
             repo.endSession {push.clear();client?.vault?.apply {cookie="";csrf=""}}
             mutable.update {it.copy(snapshot=null,reminders=emptyList(),pushStatus=null,message=error.message ?: "请重新登录")}
@@ -155,18 +162,20 @@ class AppGraph(val context: Context,val prefs: AppPrefs=AppPrefs(context)) {
     }
     suspend fun checkGitHubTask(payload: JsonObject): JsonObject=authorized {repo.command("github_task/check",payload).jsonObject}
     suspend fun checkService(payload: JsonObject): JsonObject=authorized {repo.command("service/check",payload).jsonObject}
-    fun xDigestSessionKey(): String = client?.let {digestSessionKey(it.base,it.vault.cookie)}.orEmpty()
-    internal fun xDigestMediaAccess(session: String) = DigestMediaAccess(session) { path->
-        client?.let { api->
-            val cookie=api.vault.cookie
-            if(digestSessionKey(api.base,cookie)==session) digestMediaRequest(api.base,cookie,path) else null
-        }
+    internal fun assistantSession(): MyDeskApi? = client?.takeIf { state.value.authenticated }
+
+    @Synchronized private fun resetReadState() {
+        readStore.edit().clear().apply()
+        mutable.update { it.copy(seenMessages=emptySet()) }
     }
-    suspend fun xDigestRequest(path: String,method: String,body: JsonObject?): JsonObject=authorized {
-        ready.await()
-        check(path.startsWith("/api/x-digest/"))
-        (client ?: throw ApiError(401,"请先登录 MyDesk")).request(path,method,body).jsonObject
+
+    @Synchronized internal fun markSeen(keys: List<String>) {
+        if(!state.value.authenticated || keys.isEmpty()) return
+        val seen=(state.value.seenMessages + keys).toList().takeLast(2000).toSet()
+        readStore.edit().putStringSet("read",seen).apply()
+        mutable.update { it.copy(seenMessages=seen) }
     }
+
     suspend fun inboxRequest(path: String,method: String="GET",body: JsonObject?=null): JsonObject=authorized {
         ready.await();val active=client ?: error("请先登录")
         val cookie=active.vault.cookie

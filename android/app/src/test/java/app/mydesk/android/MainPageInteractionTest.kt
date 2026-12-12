@@ -65,7 +65,8 @@ class MainPageInteractionTest {
     }
     private fun assertPage(page: Int) {
         compose.runOnIdle {assertEquals(page,settled)}
-        compose.onNodeWithText(listOf("工作台","提醒","设置")[page]).assertIsSelected()
+        compose.onNodeWithText(listOf("工作台","提醒","工具")[page]).assertIsSelected()
+        compose.onNodeWithText("AI 助手").assertExists()
     }
 
     @Test fun swipesAndBottomNavigationStayInSyncWithoutWrapping() {
@@ -76,7 +77,7 @@ class MainPageInteractionTest {
         swipe(true);assertPage(2)
         swipe(false);assertPage(1)
         swipe(false);assertPage(0)
-        compose.onNodeWithText("设置").performClick();compose.waitForIdle();assertPage(2)
+        compose.onNodeWithText("工具").performClick();compose.waitForIdle();assertPage(2)
         compose.onNodeWithText("工作台").performClick();compose.waitForIdle();assertPage(0)
     }
 
@@ -109,7 +110,7 @@ class MainPageInteractionTest {
         showPages()
         compose.runOnIdle {enabled.value=false}
         swipe(true);assertPage(0)
-        compose.onNodeWithText("设置").performClick();compose.waitForIdle();assertPage(2)
+        compose.onNodeWithText("工具").performClick();compose.waitForIdle();assertPage(2)
         compose.runOnIdle {enabled.value=true}
         compose.onNodeWithTag("pages").performTouchInput {
             swipe(center,center.copy(x=center.x+35f),durationMillis=600)

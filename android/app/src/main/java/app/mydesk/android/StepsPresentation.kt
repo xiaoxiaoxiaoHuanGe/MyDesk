@@ -3,6 +3,10 @@ package app.mydesk.android
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -14,6 +18,38 @@ import androidx.compose.ui.unit.dp
 import kotlinx.serialization.json.JsonObject
 import java.text.NumberFormat
 import java.util.Locale
+
+/** The server stores one immutable list of cumulative counts for each timed run, including retries. */
+@Composable internal fun TimedStepPlan(run:JsonObject) {
+    val params=run.obj("params")
+    val rounds=run.rows("schedule")
+    var expanded by rememberSaveable(run.text("id")) {mutableStateOf(false)}
+    Text("目标 ${params.text("target")} 步 · 预计 ${params.text("duration_minutes")} 分钟",
+        style=MaterialTheme.typography.bodyMedium)
+    val total=if(rounds.isNotEmpty()) " · 共 ${rounds.size} 次" else ""
+    Text("从 ${params.text("start")} 步开始 · 随机增量$total",style=MaterialTheme.typography.bodySmall,
+        color=MaterialTheme.colorScheme.onSurfaceVariant)
+    if(rounds.isEmpty()) return
+    TextButton({expanded=!expanded}) {Text(if(expanded) "收起分次安排" else "查看分次安排")}
+    if(!expanded) return
+    Surface(Modifier.fillMaxWidth(),shape=MaterialTheme.shapes.medium,color=MaterialTheme.colorScheme.surfaceContainerLow) {
+        Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+            for((index,round) in rounds.withIndex()) {
+                val steps=round.text("steps").toIntOrNull()
+                val previous=rounds.getOrNull(index-1)?.text("steps")?.toIntOrNull()
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
+                    horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                    Text(if(index==0) "开始时" else "第 ${round.text("minute")} 分钟",
+                        Modifier.weight(1.2f),style=MaterialTheme.typography.bodySmall)
+                    Text(if(steps!=null&&previous!=null) "+${steps-previous}" else "起始值",
+                        Modifier.weight(.8f),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("${round.text("steps")} 步",Modifier.weight(1f),style=MaterialTheme.typography.labelLarge,
+                        textAlign=androidx.compose.ui.text.style.TextAlign.End)
+                }
+            }
+        }
+    }
+}
 
 @Composable internal fun StepsResult(job: JsonObject,action: (@Composable ColumnScope.()->Unit)?=null) {
     val state=job.text("status")

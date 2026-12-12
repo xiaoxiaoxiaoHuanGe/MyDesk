@@ -75,6 +75,15 @@ internal fun inboxReadMatches(row: JsonObject,payload: JsonObject): Boolean =
             if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
             val selected=detail
             if(selected!=null) {
+                LaunchedEffect(selected.text("id")) {
+                    if(selected.text("read_at","").isBlank()) {
+                        try {
+                            graph.readInbox(buildJsonObject {put("ids",JsonArray(listOf(JsonPrimitive(selected.text("id")))))})
+                            if(detail?.text("id")==selected.text("id")) detail=JsonObject(selected+("read_at" to JsonPrimitive("read")))
+                        } catch (cancel: kotlinx.coroutines.CancellationException) {throw cancel}
+                        catch (_:Exception) {message="已读状态同步失败，可手动重试"}
+                    }
+                }
                 Surface(shape=MaterialTheme.shapes.large,color=MaterialTheme.colorScheme.surfaceContainerLow,modifier=Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
                         Text(selected.text("title"),style=MaterialTheme.typography.titleMedium)
@@ -83,7 +92,7 @@ internal fun inboxReadMatches(row: JsonObject,payload: JsonObject): Boolean =
                         SelectionContainer {Text(selected.text("body",selected.text("summary")),style=MaterialTheme.typography.bodyLarge)}
                     }
                 }
-                DeskButton({scope.launch {graph.readInbox(buildJsonObject {put("ids",JsonArray(listOf(JsonPrimitive(selected.text("id")))))});detail=null;load()}},enabled=!busy,modifier=Modifier.fillMaxWidth()) {Text("标为已读")}
+                if(selected.text("read_at","").isBlank()) DeskButton({scope.launch {graph.readInbox(buildJsonObject {put("ids",JsonArray(listOf(JsonPrimitive(selected.text("id")))))});detail=null;load()}},enabled=!busy,modifier=Modifier.fillMaxWidth()) {Text("标为已读")}
                 if(snapshot.obj("inbox").text("archive_supported")=="true") DeskOutlinedButton({scope.launch {
                     busy=true
                     try {

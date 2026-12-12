@@ -56,7 +56,8 @@ internal class RealtimeConnection(
                     val client=api() ?: break
                     val messages=Channel<String>(Channel.CONFLATED)
                     val url=client.base.replaceFirst("https://","wss://").replaceFirst("http://","ws://")+"/api/ws"
-                    val request=Request.Builder().url(url).header("Cookie",client.vault.cookie).build()
+                    val request=Request.Builder().url(url).header("Cookie",client.vault.cookie)
+                        .header("X-MyDesk-Monthly","1").build()
                     val socket=http.newWebSocket(request,object: WebSocketListener() {
                         override fun onOpen(webSocket: WebSocket,response: Response) {status(current,true)}
                         override fun onMessage(webSocket: WebSocket,text: String) {messages.trySend(text)}

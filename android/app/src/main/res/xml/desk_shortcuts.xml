@@ -1,0 +1,12 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="new_reminder"
+        android:icon="@drawable/shortcut_reminder" android:shortcutShortLabel="@string/shortcut_reminder">
+        <intent android:action="app.mydesk.android.desktop.new_reminder" android:targetPackage="app.mydesk.android"
+            android:targetClass="app.mydesk.android.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="wechat_steps"
+        android:icon="@drawable/shortcut_steps" android:shortcutShortLabel="@string/shortcut_steps">
+        <intent android:action="app.mydesk.android.desktop.steps" android:targetPackage="app.mydesk.android"
+            android:targetClass="app.mydesk.android.MainActivity" />
+    </shortcut>
+</shortcuts>

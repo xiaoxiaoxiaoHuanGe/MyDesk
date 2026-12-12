@@ -27,6 +27,21 @@ import org.robolectric.annotation.LooperMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class StepLayoutTest {
     @get:Rule val compose=createComposeRule()
+    @Test fun timedPlanShowsExactTargetAndItsServerSchedule() {
+        val run=deskJson.parseToJsonElement("""
+            {"id":"r1","name":"AI 步数","status":"waiting","success_count":1,
+             "params":{"start":9999,"target":10500,"duration_minutes":20},
+             "schedule":[{"minute":0,"steps":9999},{"minute":10,"steps":10214},{"minute":20,"steps":10500}]}
+        """).jsonObject
+        compose.setContent {MaterialTheme {Column(Modifier.width(280.dp).verticalScroll(rememberScrollState())) {
+            StepPlanStatus(run,"UTC",false,{},{})
+        }}}
+        compose.onNodeWithText("目标 10500 步 · 预计 20 分钟").assertExists()
+        compose.onNodeWithText("查看分次安排").performScrollTo().performClick()
+        compose.onNodeWithText("第 10 分钟").assertExists()
+        compose.onNodeWithText("+215").assertExists()
+        compose.onNodeWithText("10500 步").assertExists()
+    }
     private fun showEditor() {
         val plan=deskJson.parseToJsonElement("""{"settings":{"start":1000,"increment":30,"interval_minutes":3,"target":1090},"presets":[],"revision":"rev"}""").jsonObject
         compose.setContent {MaterialTheme {Column(Modifier.width(280.dp).verticalScroll(rememberScrollState())) {

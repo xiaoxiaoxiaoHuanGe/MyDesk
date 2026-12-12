@@ -26,6 +26,20 @@ import org.robolectric.annotation.*
 class ReminderFormBehaviorTest {
     @get:Rule val compose=createComposeRule()
 
+    @Test fun monthlyRepeatExcludesWeekdaysAndAllowsLastDayOfMonth() {
+        var picked: List<Int>?=null
+        var day: Int?=null
+        compose.setContent {MaterialTheme {
+            ReminderRepeatPicker(listOf(1,3),{}, {picked=it},onMonthChange={day=it},suggestedDay=31)
+        }}
+        compose.onNodeWithText("每月").performClick()
+        compose.onNodeWithText("确定").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(emptyList<Int>(),picked)
+            assertEquals(31,day)
+        }
+    }
+
     @Test @Config(fontScale=2f,qualifiers="w360dp-h640dp") fun repeatConfirmationRemainsReachableOnSmallScreensWithLargeText() {
         var chosen: List<Int>?=null
         compose.setContent {MaterialTheme {ReminderRepeatPicker(listOf(1,3,5),{}, {chosen=it})}}

@@ -1,7 +1,7 @@
 package app.mydesk.android
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.background
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -23,7 +23,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
     OutlinedTextField(value,onValueChange,modifier=modifier,enabled=enabled,label=label,
         placeholder=placeholder,suffix=suffix,trailingIcon=trailingIcon,supportingText=supportingText,isError=isError,
         visualTransformation=visualTransformation,keyboardOptions=keyboardOptions,
-        singleLine=singleLine,maxLines=maxLines,minLines=minLines,shape=RoundedCornerShape(16.dp),
+        singleLine=singleLine,maxLines=maxLines,minLines=minLines,shape=MaterialTheme.shapes.medium,
         colors=OutlinedTextFieldDefaults.colors(
             focusedContainerColor=MaterialTheme.colorScheme.surface,
             unfocusedContainerColor=MaterialTheme.colorScheme.surfaceContainerLow,
@@ -33,23 +33,39 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 @Composable internal fun DeskButton(onClick: ()->Unit,modifier: Modifier=Modifier,
     enabled: Boolean=true,content: @Composable RowScope.()->Unit) {
     Button(onClick,modifier=modifier.heightIn(min=48.dp),enabled=enabled,
-        shape=RoundedCornerShape(16.dp),contentPadding=PaddingValues(horizontal=20.dp,vertical=12.dp),content=content)
+        shape=MaterialTheme.shapes.medium,contentPadding=PaddingValues(horizontal=20.dp,vertical=12.dp),content=content)
 }
 
 @Composable internal fun DeskOutlinedButton(onClick: ()->Unit,modifier: Modifier=Modifier,
     enabled: Boolean=true,content: @Composable RowScope.()->Unit) {
     OutlinedButton(onClick,modifier=modifier.heightIn(min=48.dp),enabled=enabled,
-        shape=RoundedCornerShape(16.dp),contentPadding=PaddingValues(horizontal=18.dp,vertical=12.dp),content=content)
+        shape=MaterialTheme.shapes.medium,contentPadding=PaddingValues(horizontal=18.dp,vertical=12.dp),content=content)
 }
 
 @Composable internal fun DeskSettingRow(title: String,subtitle: String,onClick: ()->Unit,enabled: Boolean=true,
     icon: androidx.compose.ui.graphics.vector.ImageVector?=null) {
-    Surface(onClick=onClick,enabled=enabled,shape=RoundedCornerShape(12.dp),
+    Surface(onClick=onClick,enabled=enabled,shape=MaterialTheme.shapes.small,
         color=if(icon==null) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surface,
         modifier=Modifier.fillMaxWidth().heightIn(min=64.dp)) {
         Row(Modifier.padding(horizontal=if(icon==null) 16.dp else 0.dp,vertical=10.dp),
             verticalAlignment=androidx.compose.ui.Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-            if(icon!=null) Icon(icon,null,modifier=Modifier.size(24.dp),tint=MaterialTheme.colorScheme.onSurfaceVariant)
+            if(icon!=null) {
+                val palette=MaterialTheme.colorScheme
+                val skin=LocalDeskSkin.current
+                val tile=when(skin) {
+                    "glass" -> palette.primary
+                    "air" -> palette.primaryContainer
+                    else -> null
+                }
+                val tint=when(skin) {
+                    "glass" -> palette.onPrimary
+                    "air" -> palette.onPrimaryContainer
+                    else -> palette.onSurfaceVariant
+                }
+                val style=if(tile==null) Modifier.size(24.dp)
+                    else Modifier.size(36.dp).background(tile,MaterialTheme.shapes.small).padding(8.dp)
+                Icon(icon,null,modifier=style,tint=tint)
+            }
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
                 Text(title,style=MaterialTheme.typography.titleSmall)
                 if(subtitle.isNotEmpty()) Text(subtitle,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)

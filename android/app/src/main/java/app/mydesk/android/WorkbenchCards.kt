@@ -1,11 +1,10 @@
 package app.mydesk.android
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -38,31 +37,43 @@ import androidx.compose.ui.unit.dp
     completeReminder: ((kotlinx.serialization.json.JsonObject)->Unit)?=null,
     canComplete: (kotlinx.serialization.json.JsonObject)->Boolean={true},
     onOpen: (kotlinx.serialization.json.JsonObject)->Unit={}) {
-    Card(Modifier.fillMaxWidth().height(280.dp).testTag("attention-card"),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface),shape=MaterialTheme.shapes.large) {
-        Column(Modifier.fillMaxSize().padding(18.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                Text("需要处理",Modifier.weight(1f).semantics {heading()},style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
-                if(attention.isNotEmpty()) Text("${attention.size} 项",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+    val palette=MaterialTheme.colorScheme
+    val tint=if(LocalDeskSkin.current=="iris" && attention.isNotEmpty()) palette.tertiaryContainer else messageSurface()
+    Card(Modifier.fillMaxWidth().testTag("attention-card"),colors=CardDefaults.cardColors(containerColor=tint),
+        shape=MaterialTheme.shapes.large) {
+        if(attention.isEmpty()) {
+            Row(Modifier.fillMaxWidth().padding(12.dp),horizontalArrangement=Arrangement.Center,
+                verticalAlignment=Alignment.CenterVertically) {
+                if(hasSnapshot) Icon(Icons.Default.Check,null,tint=palette.primary,modifier=Modifier.size(20.dp))
+                Text(if(hasSnapshot) "暂无待处理事项" else "等待首次同步",Modifier.padding(start=6.dp),
+                    style=MaterialTheme.typography.bodyMedium,color=palette.onSurfaceVariant)
             }
-            LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag("attention-list"),verticalArrangement=Arrangement.spacedBy(10.dp)) {
-                if(attention.isEmpty()) item {Text(if(hasSnapshot) "当前没有待处理事项" else "等待首次同步",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)}
-                items(attention) {entry ->
-                    Surface(onClick={onOpen(entry)},shape=MaterialTheme.shapes.medium,color=MaterialTheme.colorScheme.surfaceContainerLow,modifier=Modifier.fillMaxWidth()) {
-                        Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment=Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+        } else Column(Modifier.fillMaxWidth().padding(horizontal=18.dp,vertical=12.dp)) {
+            Row(verticalAlignment=Alignment.CenterVertically) {
+                Text("需要处理",Modifier.weight(1f).semantics {heading()},style=MaterialTheme.typography.titleMedium)
+                Text("${attention.size} 项",style=MaterialTheme.typography.bodySmall,color=palette.onSurfaceVariant)
+            }
+            attention.forEachIndexed { index,entry ->
+                if(index>0) HorizontalDivider(color=palette.outlineVariant)
+                val reminder=entry.text("kind")=="reminder"
+                Surface(onClick={onOpen(entry)},color=Color.Transparent,modifier=Modifier.fillMaxWidth()) {
+                    Row(Modifier.fillMaxWidth().padding(vertical=9.dp),verticalAlignment=Alignment.CenterVertically,
+                        horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                        Icon(if(reminder) Icons.Default.Notifications else Icons.Default.Warning,
+                            null,Modifier.size(18.dp),tint=if(reminder) palette.primary else palette.error)
+                        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
                             Text(if(entry.text("kind")=="steps") entry.text("title").replaceFirst("微信步数","步数") else entry.text("title"),style=MaterialTheme.typography.titleSmall)
-                            Text(if(entry.text("kind")=="steps" && entry.text("message")=="failure") "提交失败" else entry.text("message"),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                            if(entry.text("kind","")=="steps" && entry.text("ack_token","").isNotBlank()) Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End,verticalAlignment=Alignment.CenterVertically) {
+                            Text(if(entry.text("kind")=="steps" && entry.text("message")=="failure") "提交失败" else entry.text("message"),style=MaterialTheme.typography.bodySmall,color=palette.onSurfaceVariant)
+                            if(entry.text("ack_token","").isNotBlank()) FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End) {
                                 TextButton({onOpen(entry)},enabled=!busy) {Text("查看原因")}
                                 FilledTonalButton({onAcknowledge(entry)},enabled=!busy) {Text("已知晓")}
                             }
                         }
-                        if(entry.text("kind")=="reminder" && completeReminder!=null) {
-                            IconButton(onClick={completeReminder(entry)},enabled=!busy && canComplete(entry),
+                        if(reminder && completeReminder!=null) {
+                            FilledTonalIconButton(onClick={completeReminder(entry)},enabled=!busy && canComplete(entry),
                                 modifier=Modifier.testTag("complete-reminder-"+entry.text("id"))) {
                                 Icon(Icons.Default.Check,contentDescription="完成提醒："+entry.text("title"))
                             }
-                        }
                         }
                     }
                 }

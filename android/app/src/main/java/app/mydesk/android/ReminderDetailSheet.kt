@@ -64,6 +64,8 @@ import androidx.compose.ui.text.font.FontWeight
     if(editRepeat) {
         val time=java.time.Instant.parse(reminder.remindAt).atZone(java.time.ZoneId.of(zone))
         val rule=reminder.repeat ?: ReminderRepeat(emptyList(),time.hour,time.minute,zone)
-        ReminderRepeatPicker(rule.days,{editRepeat=false},{days->onRepeat?.invoke(rule.copy(days=days))},allowOnce=false)
+        var monthDay by remember(rule) {mutableStateOf(rule.dayOfMonth)}
+        ReminderRepeatPicker(rule.days,{editRepeat=false},{days->onRepeat?.invoke(rule.copy(days=days,dayOfMonth=monthDay))},
+            allowOnce=false,dayOfMonth=rule.dayOfMonth,onMonthChange={monthDay=it},suggestedDay=time.dayOfMonth)
     }
 }
