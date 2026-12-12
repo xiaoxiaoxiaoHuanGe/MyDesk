@@ -95,6 +95,7 @@ class Runtime:
             if event_id and not event_id.startswith(prefix) and not legacy_event:
                 task=dict(task_id=task['task_id'],task_name=spec['name'],status='unknown',message='尚未收到此工作流的执行结果',timestamp=None)
             task['task_name']=spec['name']
+            task['checkin']=spec.get('adapter') in ('52fzwg','glados') or '签到' in spec['name'] or 'checkin' in spec.get('workflow','').lower()
             tasks.append(task)
             if task['status'] in ('failed','warning','unknown'):
                 state['attention'].append(dict(kind='task',id=task['task_id'],title=task['task_name'],message=task['message']))

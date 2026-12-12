@@ -64,6 +64,10 @@ class StepPlans:
                     finished_at TEXT);
                 CREATE INDEX IF NOT EXISTS step_attempt_run ON step_attempts(run_id,seq);
                 CREATE TABLE IF NOT EXISTS step_acknowledgements(token TEXT PRIMARY KEY, created_at TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS step_habits(
+                    run_id TEXT PRIMARY KEY, username TEXT NOT NULL, target INTEGER NOT NULL,
+                    minutes INTEGER NOT NULL, completed_at TEXT);
+                CREATE INDEX IF NOT EXISTS step_habits_owner ON step_habits(username,completed_at);
             ''')
             db.execute('INSERT OR IGNORE INTO step_settings VALUES (1,?)',
                        (json.dumps(dict(settings={'daily':False,'start_time':'08:00'},presets=[],revision=uuid4().hex)),))
@@ -85,13 +89,22 @@ class StepPlans:
     def _active_job(self, db):
         return db.execute("SELECT * FROM jobs WHERE status IN ('dispatching','queued','running','tracking_error') LIMIT 1").fetchone()
 
-    def _new_run(self, db, spec, now, config, source='manual', day=None):
+    def _new_run(self, db, spec, now, config, source='manual', day=None, *, schedule=None, replacing=None):
         current = self._latest(db)
+        active = self._active_job(db)
+        if replacing is not None:
+            if not current or current['id'] != replacing or current['status'] not in LIVE:
+                raise ValueError('原计划已变化，请重新安排')
+            if active and (active['id'] != current['current_job_id'] or active['status']=='tracking_error'
+                           or active['steps'] > spec['start']):
+                raise ValueError('有未确认的提交或本次起点过低，请检查原计划进度')
+            current.update(status='stopped',next_at=None,ended_at=stamp(now),message='已确认替换为新计划')
+            self._write(db,current)
         if current and current['status'] in LIVE:
             raise ValueError('已有渐进任务，请先终止本轮')
-        if self._active_job(db):
+        if active and replacing is None:
             raise ValueError('已有步数提交尚未完成，请先确认结果')
-        params = parameters(spec)
+        params = parameters(spec) if schedule is None else spec
         preset = next((p for p in self._settings(db)['presets'] if p['id']==spec.get('preset_id')),None)
         if self._floor(db,now,config) > params['start']:
             raise ValueError('起始步数低于本日已确认成功提交值，请调整起始步数')
@@ -100,8 +113,48 @@ class StepPlans:
                    source=source,status='waiting',started_at=stamp(now),next_at=stamp(now),next_steps=params['start'],
                    last_success=None,last_success_at=None,success_count=0,current_job_id=None,message='',
                    pause_reason='',binding=binding(config),timezone=config.get('timezone','Asia/Shanghai'),ended_at=None)
+        if schedule is not None:
+            run['schedule'] = schedule
+            run['name'] = 'AI 步数计划'
         db.execute('INSERT INTO step_runs VALUES (?,?,?)',(run['id'],day,json.dumps(run,ensure_ascii=False)))
         return run
+
+    def habitual_steps(self, username):
+        # Never infer the initial count. Only learn from completed plans, across days.
+        with self.desk.connect() as db:
+            row = db.execute('''SELECT target,minutes FROM (
+                    SELECT target,minutes,completed_at FROM step_habits
+                    WHERE username=? AND completed_at IS NOT NULL ORDER BY completed_at DESC LIMIT 30)
+                GROUP BY target,minutes ORDER BY count(*) DESC,max(completed_at) DESC LIMIT 1''',
+                (username,)).fetchone()
+        return dict(row) if row else {}
+
+    def start_timed(self, start, target, minutes, now, config, replacing=None, username=None):
+        validate_steps(start)
+        validate_steps(target)
+        if target <= start or type(minutes) is not int or not 1 <= minutes <= 1440:
+            raise ValueError('目标步数必须高于起始值，时长为 1–1440 分钟')
+        difference = target - start
+        count = min(12, difference, max(1, (minutes+5)//10))
+        # Randomise only the intermediate cumulative counts, bounded by adjacent rounds.
+        schedule = [dict(minute=0, steps=start)]
+        spread = difference // (20*count)
+        for index in range(1, count):
+            estimate = start + round(difference * index / count) + self.randint(-spread, spread)
+            steps = min(target-(count-index), max(schedule[-1]['steps']+1, estimate))
+            schedule.append(dict(minute=round(minutes * index / count), steps=steps))
+        schedule.append(dict(minute=minutes, steps=target))
+        params = dict(start=start,target=target,duration_minutes=minutes,increment=round(difference/count),
+                      interval_minutes=round(minutes/count),random_percent=10)
+        with self.desk.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            run = self._new_run(db,params,now,config,'assistant',schedule=schedule,replacing=replacing)
+            if username:
+                db.execute('DELETE FROM step_habits WHERE username=? AND (completed_at IS NULL OR '
+                           'run_id NOT IN (SELECT run_id FROM step_habits WHERE username=? '
+                           'ORDER BY completed_at DESC LIMIT 30))',(username,username))
+                db.execute('INSERT INTO step_habits VALUES (?,?,?,?,NULL)',(run['id'],username,target,minutes))
+            return run
 
     def _floor(self, db, now, config):
         zone = ZoneInfo(config.get('timezone','Asia/Shanghai'))
@@ -234,6 +287,8 @@ class StepPlans:
             if self._active_job(db):raise ValueError('已有步数任务正在执行，请等待完成')
             if steps < self._floor(db,now,config):raise ValueError('不能低于本日已确认成功提交值')
             run=self._latest(db)
+            if run and run['status'] in LIVE and run.get('schedule'):
+                raise ValueError('请先完成或终止当前定时步数计划')
             if run and run['status'] in LIVE and run['status']!='waiting':raise ValueError('请先处理或终止暂停的渐进任务')
             return self._job(db,steps,now,run if run and run['status']=='waiting' else None,'manual')
 
@@ -258,7 +313,18 @@ class StepPlans:
                 if row['status']=='success':
                     run.update(last_success=row['steps'],last_success_at=stamp(now),success_count=run['success_count']+1)
                     if run['status'] in LIVE:
-                        if row['steps']>run['params']['target']:
+                        if run.get('schedule'):
+                            if run['success_count'] == len(run['schedule']):
+                                run.update(status='completed', ended_at=stamp(now), next_at=None,
+                                           message='已达到目标步数')
+                                db.execute('UPDATE step_habits SET completed_at=? WHERE run_id=?',
+                                           (stamp(now),run['id']))
+                            else:
+                                following = run['schedule'][run['success_count']]
+                                scheduled = instant(run['started_at']) + timedelta(minutes=following['minute'])
+                                run.update(status='waiting', next_steps=following['steps'], next_at=stamp(scheduled),
+                                           message='', pause_reason='')
+                        elif row['steps']>run['params']['target']:
                             run.update(status='completed',ended_at=stamp(now),next_at=None,message='首次超过终止步数，已完成本轮')
                         else:
                             run.update(status='waiting',next_steps=min(row['steps']+self.next_increment(run['params']),30000),

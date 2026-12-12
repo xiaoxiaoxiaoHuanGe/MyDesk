@@ -13,6 +13,7 @@ def step_attention_token(state, item):
     return hashlib.sha256(json.dumps(identity,ensure_ascii=False).encode()).hexdigest()
 def actionable_attention(state):
     servers={row['id']:row for row in state.get('feeds',{}).get('servers',{}).get('data',{}).get('items',[])}
+    tasks={row['task_id']:row for row in state.get('tasks',[])}
     result={}
     for raw in state['attention']:
         item=dict(raw);kind=item['kind'];key=item['id']
@@ -30,6 +31,10 @@ def actionable_attention(state):
         item['destination']=destination
         item['priority']=0 if kind=='reminder' else 1 if kind=='steps' else 2 if kind=='task' else 3
         if kind=='steps':item['ack_token']=step_attention_token(state,item)
+        if kind=='task' and key in tasks:
+            task=tasks[key]
+            incident=['task', key, task.get('event_id'), task.get('timestamp'), task.get('status'), item.get('message')]
+            item['ack_token']=hashlib.sha256(json.dumps(incident).encode()).hexdigest()
         identity=(destination['type'],destination.get('section',''),destination['id'])
         result.setdefault(identity,item)
     return sorted(result.values(),key=lambda x:x['priority'])

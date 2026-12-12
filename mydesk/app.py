@@ -16,7 +16,7 @@ from aiohttp import ClientSession, web
 from .app_updates import AppUpdates
 from .inbox import IncomingError
 from .auth import Auth
-from .x_digest import XDigest, register_x_digest
+from .assistant import Assistant
 from .config import Settings,mail_accounts,server_sources
 from .domain import Desk
 from .providers import GitHub, Beszel
@@ -29,6 +29,23 @@ from .qr_login import browser_label,qr_image
 
 STATE=web.AppKey('mydesk',dict)
 COOKIE='mydesk_session'
+
+
+def client_result(request, result):
+    """Older phones can schedule the next occurrence but only understand weekly rules."""
+    if request.headers.get('X-MyDesk-Monthly') == '1' or not isinstance(result,dict):
+        return result
+    if request.path != '/api/ws' and request.headers.get('X-MyDesk-Client')!='android':
+        return result
+
+    def project(item):
+        if isinstance(item.get('repeat'),dict) and item['repeat'].get('day_of_month'):
+            return {**item, 'repeat':None}
+        return item
+
+    if isinstance(result.get('reminders'),list):
+        return {**result, 'reminders':[project(row) for row in result['reminders']]}
+    return project(result)
 
 
 def create_app(directory, scheduling=True, trusted_proxies=()):
@@ -65,9 +82,7 @@ def create_app(directory, scheduling=True, trusted_proxies=()):
                 raise web.HTTPForbidden(text='请求来源无效')
             incoming=request.method=='POST' and re.fullmatch(r'/api/incoming/feishu/[a-f0-9]{32}/[a-f0-9]{64}',request.path) is not None
             qr_public=(request.path=='/api/qr-login' and request.method=='POST') or (request.method=='GET' and re.fullmatch(r'/api/qr-login/[a-f0-9]{32}',request.path))
-            digest_ingest=(request.method=='POST' and request.path in ('/api/x-digest/ingest','/api/x-digest/status')) or (
-                request.method=='PUT' and re.fullmatch(r'/api/x-digest/media/[a-f0-9]{64}',request.path) is not None)
-            private=request.path.startswith('/api/') and not qr_public and request.path not in ('/api/login','/api/notification-action') and not request.path.startswith('/api/webhook/') and not incoming and not digest_ingest
+            private=request.path.startswith('/api/') and not qr_public and request.path not in ('/api/login','/api/notification-action') and not request.path.startswith('/api/webhook/') and not incoming
             if private:
                 session=await asyncio.to_thread(auth.session,request.cookies.get(COOKIE))
                 if not session:
@@ -269,7 +284,7 @@ def create_app(directory, scheduling=True, trusted_proxies=()):
             result=await (await runtime()).command(message['action'],message.get('payload',{}))
         except ValueError as exc:
             raise web.HTTPBadRequest(text=str(exc)) from None
-        return web.json_response(result)
+        return web.json_response(client_result(request,result))
 
     async def websocket(request):
         socket=web.WebSocketResponse(heartbeat=20,max_msg_size=4096)
@@ -284,7 +299,7 @@ def create_app(directory, scheduling=True, trusted_proxies=()):
                 if not await asyncio.to_thread(auth.session,request.cookies.get(COOKIE)):
                     await socket.close(code=4401,message=b'Session expired')
                     return
-                await socket.send_json({'type':'snapshot','state':snapshot})
+                await socket.send_json({'type':'snapshot','state':client_result(request,snapshot)})
         task=asyncio.create_task(sender())
         try:
             async for message in socket:
@@ -448,6 +463,19 @@ def create_app(directory, scheduling=True, trusted_proxies=()):
         except DeviceRemoved as exc:raise web.HTTPForbidden(text=str(exc)) from None
         except MobileConflict as exc:raise web.HTTPConflict(text=str(exc)) from None
         await (await runtime()).publish()
+        return web.json_response(client_result(request,result))
+
+    async def assistant_action(request):
+        action = request.match_info['action']
+        if action == 'transcribe':
+            request = request.clone(client_max_size=1024 * 1024)
+        payload = await request.json()
+        if not isinstance(payload, dict):
+            raise web.HTTPBadRequest(text='请求内容无效')
+        try:
+            result = await app[STATE]['assistant'].request(request['session']['username'], action, payload)
+        except ValueError as exc:
+            raise web.HTTPBadRequest(text=str(exc)) from None
         return web.json_response(result)
 
     async def background(operation,interval):
@@ -462,7 +490,6 @@ def create_app(directory, scheduling=True, trusted_proxies=()):
     async def lifecycle(app):
         async with ClientSession() as http:
             desk=Desk(directory/'mydesk.sqlite3')
-            app[STATE]['x_digest']=XDigest(desk,os.environ.get('MYDESK_X_DIGEST_RETENTION_DAYS','0'),directory/'x-digest-media')
             mobile=Mobile(desk)
             try:sender=await asyncio.to_thread(Fcm.load,http,directory/'fcm-service-account.json')
             except (ValueError,OSError):
@@ -475,6 +502,7 @@ def create_app(directory, scheduling=True, trusted_proxies=()):
                 raise ValueError('原生即时推送尚未配置')
             rt=Runtime(desk,{**settings.value,'notify_targets':[]},http,native_notify,changed)
             app[STATE]['runtime']=rt
+            app[STATE]['assistant']=Assistant(rt,directory)
             app[STATE]['mobile']=mobile
             app[STATE]['native_notifications']=native
             update_targets()
@@ -507,11 +535,7 @@ def create_app(directory, scheduling=True, trusted_proxies=()):
 
     app.cleanup_ctx.append(lifecycle)
     app.on_shutdown.append(shutdown)
-    digest_token=os.environ.get('MYDESK_X_DIGEST_TOKEN','').strip()
-    if not digest_token:
-        try:digest_token=(directory/'x-digest-token').read_text(encoding='ascii').strip()
-        except (OSError,UnicodeError):pass
-    register_x_digest(app,digest_token,lambda:app[STATE]['x_digest'],lambda:settings.value.get('timezone','Asia/Shanghai'))
+    app.router.add_post('/api/assistant/{action}',assistant_action)
     app.router.add_get('/health',health)
     app.router.add_post('/api/login',login)
     app.router.add_post('/api/qr-login',qr_start)
