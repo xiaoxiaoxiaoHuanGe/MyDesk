@@ -19,7 +19,8 @@ import kotlinx.serialization.json.JsonObject
             Text("检测位置：运行 MyDesk 的服务器",style=MaterialTheme.typography.bodySmall)
             if(node!=null) {
                 Text(node.text("host"));Text(node.text("error",if(node.text("online")=="true") "节点在线" else "节点未回应"))
-                Text("Ping ${node.text("ping","—")} ms")
+                val method=if(node.text("method")=="https") "HTTPS" else "Ping"
+                Text("$method ${node.text("ping","—")} ms")
             } else Text(if(data.text("online")=="true") "Internet 在线" else data.text("error","Internet 连接异常"))
             Text("更新于 ${date(snapshot.obj("feeds").obj("network").text("updated_at"),snapshot.text("timezone","Asia/Shanghai"))}")
             DeskOutlinedButton(refresh,enabled=!busy) {Text("重新检测")}

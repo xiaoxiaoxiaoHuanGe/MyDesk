@@ -19,21 +19,25 @@ import androidx.compose.ui.unit.dp
 import kotlinx.serialization.json.*
 import java.util.UUID
 
-internal val serverProviderNames=mapOf("1panel" to "1Panel v2","beszel" to "Beszel","local" to "MyDesk 宿主机")
+internal val serverProviderNames=mapOf("1panel" to "1Panel v2","beszel" to "Beszel","local" to "MyDesk 宿主机","agent" to "MyDesk Agent")
+
+private fun String.isHostMonitor()=this=="local" || this=="agent"
 
 private fun JsonObject.serviceAddress(mail: Boolean): String=when {
     mail -> text("username")
-    text("provider")=="local" -> serverProviderNames.getValue("local")
-    else -> text("url")
+    else -> listOf(if(text("provider").isHostMonitor()) serverProviderNames.getValue(text("provider")) else text("url"),text("ip",""))
+        .filter {it.isNotBlank()}.joinToString(" · ")
 }
 
-private fun JsonObject.readyToCheck()=text("provider")=="local" || text("credential_set")=="true"
+private fun JsonObject.readyToCheck()=text("provider").isHostMonitor() || text("credential_set")=="true"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun MultiServiceSettings(mail: Boolean,settings: JsonObject,busy: Boolean,save: (JsonObject,()->Unit)->Unit,onClose: ()->Unit,
-    feedback: String="",check: (String,String)->Unit={_,_->},initialId: String?=null) {
+    feedback: String="",check: (String,String)->Unit={_,_->},initialId: String?=null,
+    issueAgentCommand: (suspend (String)->String)?=null) {
     val collection=if(mail) "gmail_accounts" else "server_sources"
     val entries=settings.obj(collection)
+    val allowAgent=!mail && settings.obj("capabilities").text("agent_monitor")=="true"
     var editing by remember {mutableStateOf(initialId?.takeIf {entries[it]!=null})}
     var draft by remember {mutableStateOf(initialId?.let {entries[it] as? JsonObject} ?: buildJsonObject {})}
     var removing by remember {mutableStateOf(false)}
@@ -41,7 +45,11 @@ private fun JsonObject.readyToCheck()=text("provider")=="local" || text("credent
     fun back() {editing=null;draft=buildJsonObject {}}
     fun write(value: JsonObject) {
         val key=editing ?: return
-        save(buildJsonObject {put(collection,buildJsonObject {entries.forEach {(id,row)->put(id,row)};put(key,value)})}) {back()}
+        save(buildJsonObject {put(collection,buildJsonObject {entries.forEach {(id,row)->put(id,row)};put(key,value)})}) {
+            if(allowAgent && value.text("provider")=="agent" && value.text("enabled")=="true" && issueAgentCommand!=null)
+                draft=value
+            else back()
+        }
     }
     DeskModalSheet(onDismissRequest={if(!busy) onClose()},dragDismissEnabled=!busy,sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
         Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(horizontal=24.dp,vertical=16.dp),verticalArrangement=Arrangement.spacedBy(14.dp)) {
@@ -70,9 +78,12 @@ private fun JsonObject.readyToCheck()=text("provider")=="local" || text("credent
             } else {
                 val allowLocal=!mail && settings.obj("capabilities").text("local_monitor")=="true" &&
                     entries.values.none {it.jsonObject.text("provider")=="local"}
-                ServiceEditor(mail,draft,busy,allowLocal,::write)
+                ServiceEditor(mail,draft,busy,allowLocal,allowAgent,::write)
                 if(entries.containsKey(editing)) {
-                    DeskOutlinedButton({check(if(mail) "mail" else "servers",editing!!)},enabled=!busy && draft.readyToCheck(),modifier=Modifier.fillMaxWidth()) {Text("检查已保存的连接")}
+                    if(!mail && draft.text("provider")=="agent") {
+                        if(allowAgent && draft.text("enabled","true")=="true" && issueAgentCommand!=null)
+                            AgentInstallation(editing!!,busy,issueAgentCommand)
+                    } else DeskOutlinedButton({check(if(mail) "mail" else "servers",editing!!)},enabled=!busy && draft.readyToCheck(),modifier=Modifier.fillMaxWidth()) {Text("检查已保存的连接")}
                     TextButton({removing=true},enabled=!busy,modifier=Modifier.fillMaxWidth()) {Text("移除此接入")}
                 }
             }
@@ -84,9 +95,9 @@ private fun JsonObject.readyToCheck()=text("provider")=="local" || text("credent
     },enabled=!busy) {Text("移除")}},dismissButton={TextButton({removing=false},enabled=!busy) {Text("取消")}})
 }
 
-@Composable private fun ServiceEditor(mail: Boolean,current: JsonObject,busy: Boolean,allowLocal: Boolean,save: (JsonObject)->Unit) {
+@Composable private fun ServiceEditor(mail: Boolean,current: JsonObject,busy: Boolean,allowLocal: Boolean,allowAgent: Boolean,save: (JsonObject)->Unit) {
     val values=remember(current) {mutableStateMapOf("name" to current.text("name",""),"username" to current.text("username",""),"url" to current.text("url",""),
-        "email" to current.text("email",""),"public_url" to current.text("public_url",""),"secret" to "",
+        "email" to current.text("email",""),"public_url" to current.text("public_url",""),"secret" to "","ip" to current.text("ip",""),
         "proxy_host" to current.obj("proxy").text("host","127.0.0.1"),"proxy_port" to current.obj("proxy").text("port",""))}
     var provider by remember(current) {mutableStateOf(current.text("provider","1panel"))}
     var signature by remember(current) {mutableStateOf(current.text("signature","md5"))}
@@ -94,28 +105,31 @@ private fun JsonObject.readyToCheck()=text("provider")=="local" || text("credent
     var proxyEnabled by remember(current) {mutableStateOf(current["proxy"] is JsonObject)}
     var limit by remember(current) {mutableIntStateOf(current.text("limit","5").toIntOrNull() ?: 5)}
     var error by remember(current) {mutableStateOf("")}
-    val local=!mail && provider=="local"
+    val hostMonitor=!mail && provider.isHostMonitor()
     val hasCredential=current.text("credential_set")=="true" && (mail || provider==current.text("provider"))
     DeskTextField(values["name"].orEmpty(),{values["name"]=it;error=""},label={Text(if(mail) "邮箱名称" else "服务器名称")},singleLine=true,enabled=!busy,modifier=Modifier.fillMaxWidth())
     if(mail) {
         DeskTextField(values["username"].orEmpty(),{values["username"]=it;error=""},label={Text("Gmail 地址")},singleLine=true,enabled=!busy,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Email),modifier=Modifier.fillMaxWidth())
-    } else if(current.text("provider")=="local") {
-        Text(serverProviderNames.getValue("local"),style=MaterialTheme.typography.titleSmall)
+    } else if(current.text("provider").isHostMonitor()) {
+        Text(serverProviderNames.getValue(provider),style=MaterialTheme.typography.titleSmall)
     } else {
         FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             for((key,label) in serverProviderNames) {
                 if(key=="local" && !allowLocal) continue
+                if(key=="agent" && !allowAgent) continue
                 FilterChip(provider==key,onClick={if(provider!=key) {provider=key;values["secret"]="";error=""}},label={Text(label)},enabled=!busy)
             }
         }
-        if(local) {
+        if(hostMonitor) {
             if(current.containsKey("url")) Text("保存后将移除此接入的面板地址和凭据。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
             DeskTextField(values["url"].orEmpty(),{values["url"]=it;error=""},label={Text(if(provider=="1panel") "面板地址" else "Beszel 地址")},singleLine=true,enabled=!busy,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Uri),modifier=Modifier.fillMaxWidth())
             if(provider=="beszel") DeskTextField(values["email"].orEmpty(),{values["email"]=it;error=""},label={Text("登录邮箱")},singleLine=true,enabled=!busy,modifier=Modifier.fillMaxWidth())
         }
     }
-    if(!local) DeskTextField(values["secret"].orEmpty(),{values["secret"]=it;error=""},label={Text(if(mail) "应用专用密码" else if(provider=="1panel") "API Key" else "密码")},singleLine=true,enabled=!busy,
+    if(allowAgent) DeskTextField(values["ip"].orEmpty(),{values["ip"]=it;error=""},label={Text("IP 地址（选填）")},singleLine=true,enabled=!busy,
+        keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Uri),modifier=Modifier.fillMaxWidth())
+    if(!hostMonitor) DeskTextField(values["secret"].orEmpty(),{values["secret"]=it;error=""},label={Text(if(mail) "应用专用密码" else if(provider=="1panel") "API Key" else "密码")},singleLine=true,enabled=!busy,
         visualTransformation=PasswordVisualTransformation(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password),modifier=Modifier.fillMaxWidth(),
         supportingText={Text(if(hasCredential) "已有凭据留空保留；更换地址需重新填写。" else "此项凭据单独保存到 MyDesk 后端。")})
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {Text("启用同步",Modifier.weight(1f));Switch(enabled,{enabled=it},enabled=!busy)}
@@ -146,8 +160,9 @@ private fun JsonObject.readyToCheck()=text("provider")=="local" || text("credent
     if(error.isNotBlank()) Text(error,color=MaterialTheme.colorScheme.error)
     DeskButton({runCatching {buildJsonObject {
         val name=values["name"].orEmpty().trim();require(name.isNotBlank()) {"请填写接入名称"};put("name",name);put("enabled",enabled)
-        if(local) {
-            put("provider","local")
+        if(!mail) SettingsInput.serverIp(values["ip"].orEmpty())?.let {put("ip",it)}
+        if(hostMonitor) {
+            put("provider",provider)
             return@buildJsonObject
         }
         if(mail) {val address=values["username"].orEmpty().trim();require(address.matches(Regex("[^@\\s]+@[^@\\s]+\\.[^@\\s]+"))) {"请填写有效的 Gmail 地址"};put("username",address);put("limit",limit)

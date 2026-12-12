@@ -5,6 +5,17 @@ import java.time.ZoneId
 
 object SettingsInput {
     const val DEFAULT_TASK_TIMEOUT_HOURS=36
+    fun serverIp(value: String): String? {
+        val ip=value.trim().ifEmpty {return null}
+        val parts=ip.split('.')
+        val ipv4=parts.size==4 && parts.all {part->
+            part.matches(Regex("0|[1-9][0-9]{0,2}")) && part.toInt()<=255
+        }
+        val ipv6=':' in ip && ip.matches(Regex("[0-9a-fA-F:.]{2,45}")) &&
+            runCatching {java.net.URI("http://[$ip]").host!=null}.getOrDefault(false)
+        require(ipv4 || ipv6) {"请填写有效的 IPv4 或 IPv6 地址"}
+        return ip
+    }
     fun mailProxy(enabled: Boolean,host: String,port: String): JsonElement {
         if(!enabled) return JsonNull
         val address=host.trim().removeSurrounding("[","]")
@@ -30,13 +41,17 @@ object SettingsInput {
         }
         return network(enabled,nodes)
     }
-    fun network(enabled: Boolean,values: List<Pair<String,String>>): JsonObject {
+    fun network(enabled: Boolean,values: List<Pair<String,String>>,httpsNodes: Set<String> = emptySet()): JsonObject {
         val names=mutableSetOf<String>()
         val nodes=values.mapIndexed {index,(rawName,rawHost)->
             val name=rawName.trim();val host=rawHost.trim()
             require(name.isNotEmpty() && host.matches(Regex("[a-zA-Z0-9:.\\-]+")) && !host.startsWith('-')) {"请填写节点 ${index+1} 的名称和有效地址"}
             require(names.add(name)) {"节点名称不能重复"}
-            buildJsonObject {put("name",name);put("host",host)}
+            buildJsonObject {
+                put("name",name)
+                put("host",host)
+                put("method",if(name in httpsNodes) "https" else "ping")
+            }
         }
         require(nodes.size <= 20) {"最多配置 20 个网络节点"}
         return buildJsonObject {put("network",buildJsonObject {put("enabled",enabled);put("nodes",JsonArray(nodes))})}

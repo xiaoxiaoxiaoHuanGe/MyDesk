@@ -395,7 +395,8 @@ class MainActivity: ComponentActivity() {
                             item { NotificationAccessCard(snapshot.obj("inbox").text("unread","0"),{sourcesOpen=true},{inboxOpen=true}) }
                           }
                           "工作台与监控"->item { WorkbenchSettings(settingsState.config,settingsState.busy,settingsModel::save,if(settingsState.failed) settingsState.message else "") }
-                          "服务接入"->item { IntegrationSettings(settingsState.config,settingsState.busy,settingsModel::save,if(settingsState.failed) settingsState.message else "",checkTask=settingsModel::checkGitHubTask,feedback=settingsState.message,checkService=settingsModel::checkService) }
+                          "服务接入"->item { IntegrationSettings(settingsState.config,settingsState.busy,settingsModel::save,if(settingsState.failed) settingsState.message else "",checkTask=settingsModel::checkGitHubTask,feedback=settingsState.message,checkService=settingsModel::checkService,
+                              issueAgentCommand=graph::issueAgentCommand) }
                           "备份与恢复"->item { BackupSettings(graph,settingsModel::reload,enabled=!settingsState.busy) }
                           else->{
                             item {WorkbenchLink("外观主题",deskSkinTitle(state.skin)) {appearance=true}}
@@ -416,14 +417,15 @@ class MainActivity: ComponentActivity() {
             Column(Modifier.fillMaxSize()) {
                 val workbench=page==DeskPage.WORKBENCH
                 val daily=snapshot.obj("daily_quote")
-                val quoteUrl=daily.text("url","").takeIf {it.startsWith("https://hitokoto.cn/")}
                 val credit=listOf(daily.text("author",""),daily.text("source",""),"一言").filter {it.isNotBlank()}.distinct().joinToString(" · ")
+                val itemGap=if(workbench) 8.dp else 14.dp
                 LazyColumn(Modifier.fillMaxSize(),state=listStates[page],
                     contentPadding=PaddingValues(start=18.dp,end=18.dp,top=14.dp,bottom=if(page==DeskPage.REMINDERS) 96.dp else 14.dp),
-                    verticalArrangement=Arrangement.spacedBy(14.dp)) {
+                    verticalArrangement=Arrangement.spacedBy(itemGap)) {
                     item(key="header") {
                         if(workbench) DeskHeader("MyDesk",daily.text("text","").ifBlank {"把今天的事情，安静地安排好。"},
-                            quoteCredit=if(quoteUrl!=null) credit else "",onQuoteClick=quoteUrl?.let {url->{open(url)}},
+                            quoteCredit=if(daily.text("date","").isBlank() && daily.text("url","").isBlank()) "" else credit,
+                            onQuoteClick={command("quote/next",buildJsonObject {})},quoteBusy="quote/next" in state.operations,
                             footer={
                                 IpSummary(localIp,refreshIp) {showIp=true}
                             })
@@ -481,20 +483,24 @@ class MainActivity: ComponentActivity() {
                                     }
                                 }
                             } }
-                            item(key="filters") { FeedFilters(filter) {filter=it;mailbox=""} }
+                            // Only the header-to-attention gap is compact. Keep feed spacing and scroll indices.
+                            val feedGap=Modifier.height(14.dp-itemGap)
+                            item(key="filters") { Spacer(feedGap); FeedFilters(filter) {filter=it;mailbox=""} }
                             val accountFilter=mailbox.takeIf {filter=="邮件"&&it.isNotBlank()}
                             val visible=feed.filter {entry->
                                 (filter=="全部" || entry.category==filter) &&
                                     (accountFilter==null || entry.rows.first().text("account_id")==accountFilter)
                             }
-                            if(filter=="邮件" && accounts.size>1) item { MailboxPicker(accounts,mailbox) {mailbox=it} }
-                            if(filter=="通知") item { DeskOutlinedButton({inboxReference=null;inboxOpen=true},modifier=Modifier.fillMaxWidth()) {Text("全部通知与归档")} }
-                            if(filter=="自动任务") item { DeskOutlinedButton({historyTask=null;history=true},modifier=Modifier.fillMaxWidth()) {Text("查看任务历史")} }
+                            if(filter=="邮件" && accounts.size>1) item { Spacer(feedGap); MailboxPicker(accounts,mailbox) {mailbox=it} }
+                            if(filter=="通知") item { Spacer(feedGap); DeskOutlinedButton({inboxReference=null;inboxOpen=true},modifier=Modifier.fillMaxWidth()) {Text("全部通知与归档")} }
+                            if(filter=="自动任务") item { Spacer(feedGap); DeskOutlinedButton({historyTask=null;history=true},modifier=Modifier.fillMaxWidth()) {Text("查看任务历史")} }
                             if(visible.isEmpty()) item {
+                                Spacer(feedGap)
                                 Text(if(filter=="邮件"&&snapshot.obj("configured").text("mail")!="true") "请在设置中接入邮箱" else "暂无消息",
                                     color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(12.dp))
                             }
                             items(visible,key={it.id},contentType={it.kind}) {entry->
+                                Spacer(feedGap)
                                 FeedCard(entry,timezone,state.seenMessages,graph::markSeen,{openedMail=it},
                                     {id->inboxReference=id;inboxOpen=true},{businessDetail=NotificationSection.TASKS to it},::openSteps)
                             }
@@ -515,7 +521,7 @@ class MainActivity: ComponentActivity() {
                             item {WorkbenchLink("自动任务","共 ${tasks.size} 项 · ${errors} 项需关注") {section="自动任务"}}
                             item {WorkbenchLink("服务器",if(servers.isEmpty()) "查看监控" else "${servers.count {it.text("status")=="up"}} / ${servers.size} 台在线") {section="服务器"}}
                             item {WorkbenchLink("网络监控",when(network.text("online")) {"true"->"网络在线";"false"->"连接异常";else->"查看节点状态"}) {section="网络监控"}}
-                            item {WorkbenchLink("本机 IP",localIp.exits.firstOrNull {it.endpoint.id=="foreign"}?.ip.orEmpty().ifBlank {"查看各线路出口"}) {showIp=true}}
+                            item {WorkbenchLink("本机 IP",localIp.preferredExit?.ip ?: "查看各线路出口") {showIp=true}}
                         }
                     }
                 }
@@ -533,7 +539,8 @@ class MainActivity: ComponentActivity() {
         if(destination.text("type")=="network") AttentionNetworkSheet(snapshot,destination.text("id"),"sync/all" in state.operations,{command("sync/all",buildJsonObject {})},close)
         else if(config!=null) key(section,destination.text("id")) {
             when(section) {
-                "mail","servers"->MultiServiceSettings(section=="mail",config,settingsState.busy,settingsModel::save,close,settingsState.message,settingsModel::checkService,destination.text("id").takeIf {it.isNotBlank()})
+                "mail","servers"->MultiServiceSettings(section=="mail",config,settingsState.busy,settingsModel::save,close,settingsState.message,settingsModel::checkService,destination.text("id").takeIf {it.isNotBlank()},
+                    issueAgentCommand=graph::issueAgentCommand)
                 "github"->GitHubTaskSettings(config,settingsState.busy,settingsModel::save,close,settingsModel::checkGitHubTask,settingsState.message,destination.text("id").takeIf {it.isNotBlank()})
                 "network"->NetworkSettings(config,settingsState.busy,settingsModel::save,close,settingsState.message)
                 else->AlertDialog(onDismissRequest=close,title={Text("手机通知")},text={Column {NotificationSettings(graph,state,notify,exact,settings)}},confirmButton={TextButton(close) {Text("关闭")}})
@@ -748,18 +755,18 @@ internal fun status(value: String) = mapOf("pending" to "等待提醒","snoozed"
 }
 
 @Composable internal fun IpSummary(state:LocalIpState,refresh:()->Unit,openDetails:()->Unit) {
-    val foreign=state.exits.firstOrNull {it.endpoint.id=="foreign"}
-    val result=foreign?.takeIf {it.status==IpExitStatus.SUCCESS}
-        ?:state.exits.firstOrNull {it.endpoint.id=="google" && it.status==IpExitStatus.SUCCESS}
+    val result=state.preferredExit
     Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically) {
         FlowRow(Modifier.weight(1f).clickable(onClickLabel="查看出口详情",onClick=openDetails)
-            .heightIn(min=48.dp).padding(horizontal=6.dp,vertical=12.dp),
-            horizontalArrangement=Arrangement.spacedBy(10.dp),verticalArrangement=Arrangement.spacedBy(2.dp)) {
+            .heightIn(min=40.dp).padding(horizontal=6.dp,vertical=4.dp),
+            horizontalArrangement=Arrangement.spacedBy(10.dp),verticalArrangement=Arrangement.spacedBy(2.dp,Alignment.CenterVertically)) {
             if(result!=null) {
                 Text(result.location.ifBlank {result.endpoint.label},style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.primary)
                 Text(result.ip,style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
             } else Text(if(state.busy) "正在检测出口 IP…" else "出口 IP 暂不可用",style=MaterialTheme.typography.bodyMedium)
         }
-        IconButton(onClick=refresh,enabled=!state.busy) {Icon(Icons.Default.Refresh,"重新检测出口 IP",tint=MaterialTheme.colorScheme.primary)}
+        IconButton(onClick=refresh,enabled=!state.busy,modifier=Modifier.size(48.dp,40.dp)) {
+            Icon(Icons.Default.Refresh,"重新检测出口 IP",tint=MaterialTheme.colorScheme.primary)
+        }
     }
 }
