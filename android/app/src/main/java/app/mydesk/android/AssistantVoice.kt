@@ -11,21 +11,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
-import androidx.compose.foundation.layout.*
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.disabled
-import androidx.compose.ui.semantics.onClick
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -95,7 +84,7 @@ private class VoiceCapture {
 }
 
 @Composable
-internal fun AssistantVoice(
+internal fun AssistantVoiceComposer(
     model: AssistantModel,
     ip: String,
     startImmediately: Boolean,
@@ -186,22 +175,19 @@ internal fun AssistantVoice(
             delay(200)
         }
     }
-    val label = when {
-        pressed && recording -> "松开发送"
-        recording -> "结束录音"
-        else -> "语音"
+    val recordingStatus = when {
+        !recording -> null
+        pressed -> "松开发送 · ${seconds} 秒"
+        else -> "录音中 · ${seconds} 秒"
     }
-    Surface(
-        shape = MaterialTheme.shapes.large,
-        color = if (recording) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
-        modifier = Modifier.heightIn(min = 48.dp).semantics(mergeDescendants = true) {
-            role = Role.Button
-            if (model.busy) disabled()
-            else onClick(if (recording) "结束录音" else "开始录音") {
-                if (capture.startedAt == 0L) begin() else finish(false)
-                true
-            }
-        }.pointerInput(capture, model.busy) {
+    AssistantComposer(
+        value = model.draft,
+        onValueChange = { model.draft = it },
+        onSend = { model.send(ip) },
+        busy = model.busy,
+        recordingStatus = recordingStatus,
+        onVoiceClick = { if (capture.startedAt == 0L) begin() else finish(false) },
+        voiceModifier = Modifier.pointerInput(capture, model.busy) {
             if (model.busy) return@pointerInput
             awaitEachGesture {
                 val down = awaitFirstDown()
@@ -222,14 +208,5 @@ internal fun AssistantVoice(
                 }
             }
         }
-    ) {
-        Row(
-            Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Text(label, style = MaterialTheme.typography.labelLarge)
-            if (recording) Text("${seconds}s", style = MaterialTheme.typography.labelMedium)
-        }
-    }
+    )
 }

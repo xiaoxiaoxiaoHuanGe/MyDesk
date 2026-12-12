@@ -66,7 +66,7 @@ internal fun assistantError(error: Exception): String = when (error) {
     is ApiError -> when (error.status) {
         404 -> "服务或对话不可用，请检查服务器版本与设置"
         413 -> "录音过长，请分段发送"
-        else -> error.message ?: "助手服务暂时不可用"
+        else -> error.message?.replace("设置 → AI 助手","工具 → 设置 → MyAgent") ?: "助手服务暂时不可用"
     }
     is IllegalArgumentException -> error.message ?: "请检查输入"
     is java.io.IOException -> "连接中断，请检查网络后重试"

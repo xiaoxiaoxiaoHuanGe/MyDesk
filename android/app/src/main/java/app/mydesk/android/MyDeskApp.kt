@@ -16,9 +16,14 @@ val Context.graph: AppGraph get()=(applicationContext as MyDeskApp).graph
 
 data class HomeState(val snapshot: JsonObject?=null,val reminders: List<Reminder> = emptyList(),val queued: Int=0,
     val server: String="",val theme: String="system",val authenticated: Boolean=false,val connected: Boolean=false,
-    val ready: Boolean=false,val busy: Boolean=false,val message: String="",val pushStatus: JsonObject?=null,val deviceName: String="",val syncing: Boolean=false,val realtimeConnected: Boolean=false,
+    val ready: Boolean=false,val message: String="",val pushStatus: JsonObject?=null,val deviceName: String="",val syncing: Boolean=false,val realtimeConnected: Boolean=false,
     val realtimeStatus: RealtimeStatus=RealtimeStatus.CONNECTING,val notice: String="",
-    val skin: String="paper",val seenMessages: Set<String> = emptySet())
+    val skin: String="paper",val seenMessages: Set<String> = emptySet(),
+    val operations: Set<String> = emptySet()) {
+    val busy: Boolean get() = operations.any { !it.startsWith("ack:") && !it.startsWith("background:") }
+    fun acknowledging(token: String) = "ack:$token" in operations
+    fun editingReminder(id: String) = "reminder:$id" in operations
+}
 
 class AppGraph(val context: Context,val prefs: AppPrefs=AppPrefs(context)) {
     val scope=CoroutineScope(SupervisorJob()+Dispatchers.IO)
@@ -58,13 +63,35 @@ class AppGraph(val context: Context,val prefs: AppPrefs=AppPrefs(context)) {
         }
         scope.launch { store.state.collect { cache -> mutable.update { it.copy(snapshot=cache.snapshot,reminders=cache.reminders,queued=cache.queued) } } }
     }
-    fun perform(operation: suspend ()->Unit) = scope.launch {
-        mutable.update { it.copy(busy=true,message="",notice="") }
-        try { operation() }
-        catch (cancel: CancellationException) { throw cancel }
-        catch (error: Exception) { mutable.update { it.copy(message=if (error is ApiError || error is IllegalArgumentException || error is IllegalStateException) error.message ?: "操作失败" else "连接失败，请检查服务器地址和网络") } }
-        finally { mutable.update { it.copy(busy=false) } }
+    // Gate only repeat taps on the same action. Independent work can finish in any order.
+    fun perform(key: String = java.util.UUID.randomUUID().toString(), operation: suspend () -> Unit) = scope.launch {
+        val previous = mutable.getAndUpdate { current ->
+            if (key in current.operations) current
+            else current.copy(operations=current.operations + key, message=if (current.authenticated) current.message else "")
+        }
+        if (key in previous.operations) return@launch
+        try {
+            operation()
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (error: Exception) {
+            val message=when (error) {
+                is ApiError, is IllegalArgumentException, is IllegalStateException -> error.message ?: "操作失败"
+                else -> "连接失败，请检查服务器地址和网络"
+            }
+            mutable.update { it.copy(message=message) }
+        } finally {
+            mutable.update { it.copy(operations=it.operations-key) }
+        }
     }
+
+    fun acknowledge(token: String) {
+        if (token.isBlank()) return
+        perform("ack:$token") {
+            command("attention/acknowledge",buildJsonObject { put("token",token) })
+        }
+    }
+
     // Local appearance saving does not own the global business-operation progress state.
     fun setTheme(value: String)=scope.launch {
         try {prefs.theme(value)}
@@ -105,6 +132,9 @@ class AppGraph(val context: Context,val prefs: AppPrefs=AppPrefs(context)) {
         runCatching { sync() }
     }
     fun dismissNotice(value: String) {mutable.update {if(it.notice==value) it.copy(notice="") else it}}
+    fun dismissMessage(value: String) {
+        mutable.update { if (it.authenticated && it.message==value) it.copy(message="") else it }
+    }
     suspend fun sync(): Boolean {
         ready.await()
         try {
@@ -153,12 +183,12 @@ class AppGraph(val context: Context,val prefs: AppPrefs=AppPrefs(context)) {
     suspend fun command(action: String,payload: JsonObject) {
         authorized {repo.command(action,payload)}
         val feedback=when(action) {
-            "attention/acknowledge"->"已确认，记录仍保留"
+            "attention/acknowledge"->"已知晓"
             "wxstep/plan/save"->"配置已保存"
             "wxstep/plan/start"->"自动任务已开始"
             else->null
         }
-        if(feedback!=null) mutable.update {it.copy(message=feedback)}
+        if(feedback!=null) mutable.update {it.copy(notice=feedback)}
     }
     suspend fun checkGitHubTask(payload: JsonObject): JsonObject=authorized {repo.command("github_task/check",payload).jsonObject}
     suspend fun checkService(payload: JsonObject): JsonObject=authorized {repo.command("service/check",payload).jsonObject}
