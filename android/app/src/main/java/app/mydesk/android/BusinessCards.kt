@@ -27,30 +27,71 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import kotlinx.serialization.json.*
 
+private val serverResources=listOf("cpu" to "CPU","ram" to "内存","disk" to "磁盘")
+
+private fun JsonObject.serverSampleFailed()=text("retrying")=="true" || text("error","").isNotBlank()
+
+@Composable private fun ServerStatus(server: JsonObject) {
+    val state=server.text("status")
+    val label=when {
+        server.text("error","").isNotBlank() -> if(server.text("provider")=="local") "采集异常" else "连接异常"
+        server.text("retrying")=="true" -> "正在重试"
+        else -> status(state)
+    }
+    DeskStateBadge(label,server.serverSampleFailed() || state=="down" || state=="unknown")
+}
+
 @Composable internal fun ServerCard(snapshot: JsonObject,zone: String) {
     val feed=snapshot.obj("feeds").obj("servers")
-    var selected by remember { mutableStateOf<JsonObject?>(null) }
+    val data=feed.obj("data")
+    val servers=data.rows("items")
+    var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     DeskCard("服务器",headerAction={FeedUpdatedAt(feed,zone)}) {
         when {
-            snapshot.obj("configured").text("servers") != "true" -> Text("服务器监控尚未接入，在设置中添加 1Panel 服务器。")
-            feed.obj("data")["error"] != null -> Text(feed.obj("data").text("error"))
-            feed.obj("data").rows("items").isEmpty() -> Text("等待服务器数据")
-            else -> feed.obj("data").rows("items").forEach { server ->
-                Surface(onClick={selected=server},shape=MaterialTheme.shapes.medium,color=MaterialTheme.colorScheme.surfaceContainerLow,modifier=Modifier.fillMaxWidth()) {
+            snapshot.obj("configured").text("servers") != "true" -> Text("请在设置中添加或启用服务器监控。")
+            data["error"] != null -> Text(data.text("error"))
+            servers.isEmpty() -> Text("等待服务器数据")
+            else -> servers.forEach { server ->
+                Surface(onClick={selectedId=server.text("id")},shape=MaterialTheme.shapes.medium,color=MaterialTheme.colorScheme.surfaceContainerLow,modifier=Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {Text(server.text("name"),Modifier.weight(1f),style=MaterialTheme.typography.titleSmall);DeskStateBadge(if(server["error"]!=null) "连接异常" else status(server.text("status")),server["error"]!=null)}
-                        if(server["error"]!=null) Text(server.text("error"),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                        else FlowRow(horizontalArrangement=Arrangement.spacedBy(14.dp)) {for((key,label) in listOf("cpu" to "CPU","ram" to "内存","disk" to "磁盘")) Text("$label ${serverMetric(server[key],"%")}",style=MaterialTheme.typography.bodySmall)}
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                            Text(server.text("name"),Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
+                            ServerStatus(server)
+                        }
+                        if(server.serverSampleFailed()) {
+                            val error=server.text("error","")
+                            if(error.isNotBlank()) Text(error,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                            val time=server.text("updated_at","")
+                            Text(if(time.isBlank()) "尚未成功采集" else "上次成功 ${date(time,zone)}",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                        } else {
+                            FlowRow(horizontalArrangement=Arrangement.spacedBy(14.dp)) {
+                                for((key,label) in serverResources) Text("$label ${serverMetric(server[key],"%")}",style=MaterialTheme.typography.bodySmall)
+                            }
+                            if(server.text("provider")=="local") {
+                                val network=server.obj("network")
+                                FlowRow(horizontalArrangement=Arrangement.spacedBy(14.dp)) {
+                                    Text("上传 ${serverByteCount(network["sent_bytes_per_second"],true)}",style=MaterialTheme.typography.bodySmall)
+                                    Text("下载 ${serverByteCount(network["received_bytes_per_second"],true)}",style=MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
     }
-    selected?.let {server -> ServerDetail(server,zone) {selected=null}}
+    selectedId?.let {id ->
+        val current=servers.firstOrNull {it.text("id")==id}
+        if(current!=null) ServerDetail(current,zone) {selectedId=null}
+        else LaunchedEffect(id) {selectedId=null}
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun ServerDetail(server: JsonObject,zone: String="Asia/Shanghai",onClose: ()->Unit) {
+    val local=server.text("provider")=="local"
+    val failed=server.serverSampleFailed()
+    val updated=server.text("updated_at","")
     DeskModalSheet(onDismissRequest=onClose,sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=24.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(16.dp)) {
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
@@ -61,17 +102,19 @@ import kotlinx.serialization.json.*
                 Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
                     Text(server.text("name"),style=MaterialTheme.typography.headlineSmall,maxLines=2,overflow=TextOverflow.Ellipsis)
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                        DeskStateBadge(if(server["error"]!=null) "连接异常" else status(server.text("status")),server["error"]!=null || server.text("status") in setOf("down","unknown"))
-                        val provider=when(server.text("provider","")) {"1panel"->"1Panel v2";"beszel"->"Beszel";else->""}
-                        if(provider.isNotEmpty()) Text(provider,style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                        ServerStatus(server)
+                        serverProviderNames[server.text("provider")]?.let {Text(it,style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)}
                     }
-                    if(server["error"]!=null) Text(server.text("error"),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.error)
+                    val error=server.text("error","")
+                    if(error.isNotBlank()) Text(error,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.error)
+                    if(failed) Text(if(updated.isBlank()) "尚未成功采集" else "上次成功采集 ${date(updated,zone)}",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+            if(failed && updated.isBlank()) return@Column
             Text("资源占用",style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.onSurfaceVariant)
             Surface(shape=MaterialTheme.shapes.large,color=MaterialTheme.colorScheme.surfaceContainerLow,modifier=Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(18.dp)) {
-                    for((key,label) in listOf("cpu" to "CPU","ram" to "内存","disk" to "磁盘")) {
+                    for((key,label) in serverResources) {
                         Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
                             ServerDetailValue(label,serverMetric(server[key],"%"))
                             val value=(server[key] as? JsonPrimitive)?.doubleOrNull?.takeIf {it.isFinite()}
@@ -89,15 +132,23 @@ import kotlinx.serialization.json.*
                     }
                     HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
                     val network=server["network"]
-                    if(network is JsonObject) {
+                    if(local) {
+                        val traffic=server.obj("network")
+                        ServerDetailValue("上传速度",serverByteCount(traffic["sent_bytes_per_second"],true))
+                        ServerDetailValue("下载速度",serverByteCount(traffic["received_bytes_per_second"],true))
+                    }
+                    if(network is JsonObject && ("sent_bytes" in network || "received_bytes" in network)) {
                         ServerDetailValue("累计上传",serverByteCount(network["sent_bytes"]))
                         ServerDetailValue("累计下载",serverByteCount(network["received_bytes"]))
-                    } else ServerDetailValue("网络指标",serverMetric(network))
-                    val temperature=if(server.text("provider","")=="1panel" && server["temperature"] in listOf(null,JsonNull)) "接口未提供" else serverMetric(server["temperature"]," °C")
-                    ServerDetailValue("温度",temperature)
+                    } else if(!local) ServerDetailValue("网络指标",serverMetric(network))
+                    if(local || server["uptime"] !in listOf(null,JsonNull)) ServerDetailValue("运行时间",serverUptime(server["uptime"]))
+                    if(!local || server["temperature"] !in listOf(null,JsonNull)) {
+                        val temperature=if(server.text("provider","")=="1panel" && server["temperature"] in listOf(null,JsonNull)) "接口未提供" else serverMetric(server["temperature"]," °C")
+                        ServerDetailValue("温度",temperature)
+                    }
                 }
             }
-            Text("更新于 ${date(server.text("updated_at",""),zone)}",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            if(!failed) Text("更新于 ${date(updated,zone)}",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(8.dp))
         }
     }
@@ -110,14 +161,28 @@ import kotlinx.serialization.json.*
     }
 }
 
-private fun serverByteCount(value: JsonElement?): String {
+private fun serverByteCount(value: JsonElement?,perSecond: Boolean=false): String {
     val primitive=value as? JsonPrimitive ?: return "未采集"
     if(primitive.isString) return "未采集"
     var count=primitive.doubleOrNull?.takeIf {it.isFinite() && it>=0} ?: return "未采集"
     val units=listOf("B","KiB","MiB","GiB","TiB","PiB","EiB")
     var unit=0
     while(count>=1024 && unit<units.lastIndex) {count/=1024;unit++}
-    return String.format(Locale.ROOT,"%.2f %s",count,units[unit])
+    return String.format(Locale.ROOT,"%.2f %s",count,units[unit])+if(perSecond) "/s" else ""
+}
+
+private fun serverUptime(value: JsonElement?): String {
+    val raw=value as? JsonPrimitive ?: return "未采集"
+    if(raw.isString) return "未采集"
+    val seconds=raw.doubleOrNull?.takeIf {it.isFinite() && it>=0}?.toLong() ?: return "未采集"
+    val minutes=seconds/60%60
+    val hours=seconds/3600%24
+    return when {
+        seconds>=86400 -> "${seconds/86400} 天 $hours 小时 $minutes 分钟"
+        seconds>=3600 -> "$hours 小时 $minutes 分钟"
+        seconds>=60 -> "$minutes 分钟"
+        else -> "$seconds 秒"
+    }
 }
 
 private fun serverMetric(value: JsonElement?,suffix: String=""): String=when(value) {

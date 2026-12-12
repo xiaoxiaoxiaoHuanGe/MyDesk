@@ -19,6 +19,16 @@ import androidx.compose.ui.unit.dp
 import kotlinx.serialization.json.*
 import java.util.UUID
 
+internal val serverProviderNames=mapOf("1panel" to "1Panel v2","beszel" to "Beszel","local" to "MyDesk 宿主机")
+
+private fun JsonObject.serviceAddress(mail: Boolean): String=when {
+    mail -> text("username")
+    text("provider")=="local" -> serverProviderNames.getValue("local")
+    else -> text("url")
+}
+
+private fun JsonObject.readyToCheck()=text("provider")=="local" || text("credential_set")=="true"
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun MultiServiceSettings(mail: Boolean,settings: JsonObject,busy: Boolean,save: (JsonObject,()->Unit)->Unit,onClose: ()->Unit,
     feedback: String="",check: (String,String)->Unit={_,_->},initialId: String?=null) {
@@ -43,24 +53,26 @@ import java.util.UUID
             if(feedback.isNotBlank()) Text(feedback,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             if(editing==null) {
                 DeskTextField(query,{query=it},label={Text(if(mail) "搜索邮箱名称或地址" else "搜索服务器名称或地址")},singleLine=true,modifier=Modifier.fillMaxWidth())
-                Text("${entries.size} 项接入 · 分别管理凭据",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                val visible=entries.entries.filter {(_,item)->val row=item.jsonObject;listOf(row.text("name"),row.text(if(mail) "username" else "url")).any {it.contains(query.trim(),ignoreCase=true)}}
+                Text("${entries.size} 项接入",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                val visible=entries.entries.filter {(_,item)->val row=item.jsonObject;listOf(row.text("name"),row.serviceAddress(mail)).any {it.contains(query.trim(),ignoreCase=true)}}
                 if(visible.isEmpty()) Text(if(entries.isEmpty()) "还没有接入，添加后即可同步。" else "未找到匹配项，试试名称或地址。",style=MaterialTheme.typography.bodyMedium)
                 visible.forEach {(id,item)->
                     val row=item.jsonObject
                     Surface(onClick={editing=id;draft=row},enabled=!busy,shape=MaterialTheme.shapes.large,color=MaterialTheme.colorScheme.surfaceContainerLow,modifier=Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
                             Text(row.text("name"),style=MaterialTheme.typography.titleMedium)
-                            Text(row.text(if(mail) "username" else "url"),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(when {row.text("enabled","true")=="false"->"已暂停";row.text("credential_set")!="true"->"待填写凭据";else->"已配置"},style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(row.serviceAddress(mail),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(when {row.text("enabled","true")=="false"->"已暂停";!row.readyToCheck()->"待填写凭据";else->"已配置"},style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
                 DeskButton({editing="source_"+UUID.randomUUID().toString().replace("-","").take(12);draft=buildJsonObject {put("provider","1panel");put("enabled",true);put("limit",5)}},enabled=!busy && entries.size<20,modifier=Modifier.fillMaxWidth()) {Text(if(mail) "添加邮箱" else "添加服务器")}
             } else {
-                ServiceEditor(mail,draft,busy,::write)
+                val allowLocal=!mail && settings.obj("capabilities").text("local_monitor")=="true" &&
+                    entries.values.none {it.jsonObject.text("provider")=="local"}
+                ServiceEditor(mail,draft,busy,allowLocal,::write)
                 if(entries.containsKey(editing)) {
-                    DeskOutlinedButton({check(if(mail) "mail" else "servers",editing!!)},enabled=!busy && draft.text("credential_set")=="true",modifier=Modifier.fillMaxWidth()) {Text("检查已保存的连接")}
+                    DeskOutlinedButton({check(if(mail) "mail" else "servers",editing!!)},enabled=!busy && draft.readyToCheck(),modifier=Modifier.fillMaxWidth()) {Text("检查已保存的连接")}
                     TextButton({removing=true},enabled=!busy,modifier=Modifier.fillMaxWidth()) {Text("移除此接入")}
                 }
             }
@@ -72,7 +84,7 @@ import java.util.UUID
     },enabled=!busy) {Text("移除")}},dismissButton={TextButton({removing=false},enabled=!busy) {Text("取消")}})
 }
 
-@Composable private fun ServiceEditor(mail: Boolean,current: JsonObject,busy: Boolean,save: (JsonObject)->Unit) {
+@Composable private fun ServiceEditor(mail: Boolean,current: JsonObject,busy: Boolean,allowLocal: Boolean,save: (JsonObject)->Unit) {
     val values=remember(current) {mutableStateMapOf("name" to current.text("name",""),"username" to current.text("username",""),"url" to current.text("url",""),
         "email" to current.text("email",""),"public_url" to current.text("public_url",""),"secret" to "",
         "proxy_host" to current.obj("proxy").text("host","127.0.0.1"),"proxy_port" to current.obj("proxy").text("port",""))}
@@ -82,19 +94,30 @@ import java.util.UUID
     var proxyEnabled by remember(current) {mutableStateOf(current["proxy"] is JsonObject)}
     var limit by remember(current) {mutableIntStateOf(current.text("limit","5").toIntOrNull() ?: 5)}
     var error by remember(current) {mutableStateOf("")}
+    val local=!mail && provider=="local"
+    val hasCredential=current.text("credential_set")=="true" && (mail || provider==current.text("provider"))
     DeskTextField(values["name"].orEmpty(),{values["name"]=it;error=""},label={Text(if(mail) "邮箱名称" else "服务器名称")},singleLine=true,enabled=!busy,modifier=Modifier.fillMaxWidth())
     if(mail) {
         DeskTextField(values["username"].orEmpty(),{values["username"]=it;error=""},label={Text("Gmail 地址")},singleLine=true,enabled=!busy,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Email),modifier=Modifier.fillMaxWidth())
+    } else if(current.text("provider")=="local") {
+        Text(serverProviderNames.getValue("local"),style=MaterialTheme.typography.titleSmall)
     } else {
         FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            for((key,label) in listOf("1panel" to "1Panel v2","beszel" to "Beszel")) FilterChip(provider==key,onClick={provider=key;values["secret"]="";error=""},label={Text(label)},enabled=!busy)
+            for((key,label) in serverProviderNames) {
+                if(key=="local" && !allowLocal) continue
+                FilterChip(provider==key,onClick={if(provider!=key) {provider=key;values["secret"]="";error=""}},label={Text(label)},enabled=!busy)
+            }
         }
-        DeskTextField(values["url"].orEmpty(),{values["url"]=it;error=""},label={Text(if(provider=="1panel") "面板地址" else "Beszel 地址")},singleLine=true,enabled=!busy,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Uri),modifier=Modifier.fillMaxWidth())
-        if(provider=="beszel") DeskTextField(values["email"].orEmpty(),{values["email"]=it;error=""},label={Text("登录邮箱")},singleLine=true,enabled=!busy,modifier=Modifier.fillMaxWidth())
+        if(local) {
+            if(current.containsKey("url")) Text("保存后将移除此接入的面板地址和凭据。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+        } else {
+            DeskTextField(values["url"].orEmpty(),{values["url"]=it;error=""},label={Text(if(provider=="1panel") "面板地址" else "Beszel 地址")},singleLine=true,enabled=!busy,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Uri),modifier=Modifier.fillMaxWidth())
+            if(provider=="beszel") DeskTextField(values["email"].orEmpty(),{values["email"]=it;error=""},label={Text("登录邮箱")},singleLine=true,enabled=!busy,modifier=Modifier.fillMaxWidth())
+        }
     }
-    DeskTextField(values["secret"].orEmpty(),{values["secret"]=it;error=""},label={Text(if(mail) "应用专用密码" else if(provider=="1panel") "API Key" else "密码")},singleLine=true,enabled=!busy,
+    if(!local) DeskTextField(values["secret"].orEmpty(),{values["secret"]=it;error=""},label={Text(if(mail) "应用专用密码" else if(provider=="1panel") "API Key" else "密码")},singleLine=true,enabled=!busy,
         visualTransformation=PasswordVisualTransformation(),keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password),modifier=Modifier.fillMaxWidth(),
-        supportingText={Text(if(current.text("credential_set")=="true") "已有凭据留空保留；更换地址需重新填写。" else "此项凭据单独保存到 MyDesk 后端。")})
+        supportingText={Text(if(hasCredential) "已有凭据留空保留；更换地址需重新填写。" else "此项凭据单独保存到 MyDesk 后端。")})
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {Text("启用同步",Modifier.weight(1f));Switch(enabled,{enabled=it},enabled=!busy)}
     if(mail) {
         Text("每个邮箱展示的邮件数量",style=MaterialTheme.typography.labelLarge)
@@ -123,13 +146,17 @@ import java.util.UUID
     if(error.isNotBlank()) Text(error,color=MaterialTheme.colorScheme.error)
     DeskButton({runCatching {buildJsonObject {
         val name=values["name"].orEmpty().trim();require(name.isNotBlank()) {"请填写接入名称"};put("name",name);put("enabled",enabled)
+        if(local) {
+            put("provider","local")
+            return@buildJsonObject
+        }
         if(mail) {val address=values["username"].orEmpty().trim();require(address.matches(Regex("[^@\\s]+@[^@\\s]+\\.[^@\\s]+"))) {"请填写有效的 Gmail 地址"};put("username",address);put("limit",limit)
             for(key in listOf("host","mailbox")) current[key]?.let {put(key,it)}
             put("proxy",SettingsInput.mailProxy(proxyEnabled,values["proxy_host"].orEmpty(),values["proxy_port"].orEmpty()))
         } else {val url=values["url"].orEmpty().trim();val parsed=java.net.URI(url);require(parsed.scheme in listOf("http","https") && parsed.host!=null && parsed.userInfo==null && parsed.query==null && parsed.fragment==null) {"请填写有效的 HTTP 或 HTTPS 面板地址"};put("url",url.trimEnd('/'));put("provider",provider)
             if(provider=="1panel") put("signature",signature) else {require(values["email"].orEmpty().isNotBlank()) {"请填写登录邮箱"};put("email",values["email"].orEmpty().trim());if(values["public_url"].orEmpty().isNotBlank()) put("public_url",values["public_url"]!!)}
         }
-        val secret=values["secret"].orEmpty().trim();require(secret.isNotEmpty() || current.text("credential_set")=="true" || !enabled) {"请填写此项的独立凭据"}
+        val secret=values["secret"].orEmpty().trim();require(secret.isNotEmpty() || hasCredential || !enabled) {"请填写此项的独立凭据"}
         if(secret.isNotEmpty()) put(if(mail || provider=="beszel") "password" else "api_key",if(mail) secret.replace(" ","") else secret)
     }}.onSuccess(save).onFailure {error=it.message ?: "请检查输入"}},enabled=!busy,modifier=Modifier.fillMaxWidth()) {Text(if(busy) "保存中…" else if(mail) "保存邮箱" else "保存服务器")}
 }
