@@ -78,6 +78,10 @@ class Settings:
                 for item_id,spec in item.items():
                     if not isinstance(spec,dict):raise ValueError('接入配置格式无效')
                     entry={k:v for k,v in spec.items() if k!='credential_set'}
+                    if key=='server_sources' and entry.get('provider')=='local':
+                        # An explicit switch must not carry over the previous panel's credentials.
+                        entries[item_id]=entry
+                        continue
                     secret='api_key' if entry.get('provider')=='1panel' else 'password'
                     old=previous.get(item_id,{})
                     identity=('username',) if key=='gmail_accounts' else ('provider','url','email')
@@ -161,6 +165,13 @@ class Settings:
                 item.setdefault('enabled',True)
                 if not isinstance(item.get('name'),str) or not 1<=len(item['name'].strip())<=80 or type(item['enabled']) is not bool:raise ValueError('请填写接入名称及有效启用状态')
                 item['name']=item['name'].strip()
+                if collection=='server_sources' and item.get('provider')=='local':
+                    if item.keys()-{'name','provider','enabled'}:
+                        raise ValueError('本机监控只需名称和启用状态')
+                    if ('local',) in identities:
+                        raise ValueError('只能添加一个 MyDesk 宿主机')
+                    identities.add(('local',))
+                    continue
                 if collection=='gmail_accounts':
                     fields={'name','username','password','limit','enabled','host','mailbox','proxy'}
                     validate_proxy(item.get('proxy'))

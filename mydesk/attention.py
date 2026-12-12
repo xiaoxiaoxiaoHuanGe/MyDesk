@@ -21,7 +21,8 @@ def actionable_attention(state):
             destination=dict(type=kind,id=key)
         elif kind=='server':
             row=servers.get(key,{})
-            destination=dict(type='settings' if row.get('error') else 'server',id=row.get('source_id',key) if row.get('error') else key,section='servers')
+            edit_source = row.get('error') and row.get('provider')!='local'
+            destination=dict(type='settings' if edit_source else 'server',id=row.get('source_id',key) if edit_source else key,section='servers')
         elif kind=='integration' and key.startswith('mail.'):
             destination=dict(type='settings',section='mail',id=key[5:])
         elif kind=='integration' and key.startswith('github.'):
