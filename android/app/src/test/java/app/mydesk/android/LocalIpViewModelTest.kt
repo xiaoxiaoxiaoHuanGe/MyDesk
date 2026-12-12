@@ -12,6 +12,24 @@ class LocalIpViewModelTest {
     @Before fun mainDispatcher() {Dispatchers.setMain(UnconfinedTestDispatcher())}
     @After fun resetMain() {Dispatchers.resetMain()}
 
+    @Test fun backgroundSummarySkipsUnavailableExitsAndStopsAtTheFirstSuccess()=runTest {
+        val calls=mutableListOf<String>()
+        val result=fetchPreferredExit { endpoint->
+            calls+=endpoint.id
+            if(endpoint.id=="google") throw java.io.IOException("offline")
+            IpExitResult(endpoint,IpExitStatus.SUCCESS,"203.0.113.4")
+        }
+        assertEquals(listOf("google","domestic"),calls)
+        assertEquals("domestic",result.endpoint.id)
+        calls.clear()
+        val last=fetchPreferredExit { endpoint->
+            calls+=endpoint.id
+            IpExitResult(endpoint,IpExitStatus.TIMEOUT)
+        }
+        assertEquals(listOf("google","domestic","foreign"),calls)
+        assertEquals(IpExitStatus.TIMEOUT,last.status)
+    }
+
     @Test fun enteringQueriesOnceAndDoesNotPollUntilAnotherEntryOrManualRefresh()=runTest {
         val calls=mutableListOf<String>()
         val model=LocalIpViewModel(loader={endpoint->calls+=endpoint.id;IpExitResult(endpoint,IpExitStatus.SUCCESS,"203.0.113.42","中国 深圳")})

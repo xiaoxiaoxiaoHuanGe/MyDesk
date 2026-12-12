@@ -8,7 +8,25 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import java.time.Instant
 
-data class LocalIpState(val exits: List<IpExitResult> = localIpEndpoints.map {IpExitResult(it)},val busy: Boolean=false,val updatedAt: Instant?=null)
+// Only summaries use this order. The detail sheet keeps the three original rows.
+private val summaryEndpoints=listOf("google","domestic","foreign").map { id->localIpEndpoints.single {it.id==id} }
+
+data class LocalIpState(val exits: List<IpExitResult> = localIpEndpoints.map {IpExitResult(it)},val busy: Boolean=false,val updatedAt: Instant?=null) {
+    val preferredExit:IpExitResult? get()=summaryEndpoints.firstNotNullOfOrNull {endpoint->
+        exits.firstOrNull {it.endpoint.id==endpoint.id && it.status==IpExitStatus.SUCCESS && it.ip.isNotBlank()}
+    }
+}
+
+// The widget needs one address only. Avoid requesting lower-priority endpoints on success.
+internal suspend fun fetchPreferredExit(loader:suspend (LocalIpEndpoint)->IpExitResult):IpExitResult {
+    for(endpoint in summaryEndpoints) {
+        val exit=try {loader(endpoint)}
+        catch(cancel:CancellationException) {throw cancel}
+        catch(_:Exception) {IpExitResult(endpoint,IpExitStatus.FAILED)}
+        if(exit.status==IpExitStatus.SUCCESS || endpoint==summaryEndpoints.last()) return exit
+    }
+    error("Missing IP endpoints")
+}
 
 class LocalIpViewModel(
     private val loader: suspend (LocalIpEndpoint)->IpExitResult=LocalIpClient()::fetch,

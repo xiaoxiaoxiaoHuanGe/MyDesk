@@ -19,11 +19,16 @@ import androidx.compose.ui.unit.dp
 import kotlinx.serialization.json.*
 import java.util.UUID
 
-private data class NodeDraft(val id: String=UUID.randomUUID().toString(),val name: String="",val host: String="")
+private data class NodeDraft(val id: String=UUID.randomUUID().toString(),val name: String="",val host: String="",val https: Boolean=false)
+
+private fun List<NodeDraft>.asNetwork(enabled:Boolean)=SettingsInput.network(
+    enabled, map { it.name to it.host }, filter { it.https }.mapTo(mutableSetOf()) { it.name.trim() })
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun NetworkSettings(config: JsonObject,busy: Boolean,save: (JsonObject,()->Unit)->Unit,onClose: ()->Unit,serverError: String) {
-    var nodes by remember {mutableStateOf(config.obj("network").rows("nodes").map {NodeDraft(name=it.text("name"),host=it.text("host"))})}
+    var nodes by remember {mutableStateOf(config.obj("network").rows("nodes").map {
+        NodeDraft(name=it.text("name"),host=it.text("host"),https=it.text("method")=="https")
+    })}
     var enabled by remember {mutableStateOf(config.obj("network").text("enabled")=="true")}
     var query by remember {mutableStateOf("")}
     var alphabetical by remember {mutableStateOf(false)}
@@ -49,13 +54,22 @@ private data class NodeDraft(val id: String=UUID.randomUUID().toString(),val nam
                 if(draft!=null) {
                     item {DeskTextField(draft.name,{editing=draft.copy(name=it);error=""},label={Text("节点名称")},singleLine=true,enabled=!busy,modifier=Modifier.fillMaxWidth())}
                     item {DeskTextField(draft.host,{editing=draft.copy(host=it);error=""},label={Text("域名或 IP")},singleLine=true,enabled=!busy,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Uri),modifier=Modifier.fillMaxWidth())}
+                    item {
+                        Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                            FilterChip(!draft.https,{editing=draft.copy(https=false)},{Text("Ping")},enabled=!busy)
+                            FilterChip(draft.https,{editing=draft.copy(https=true)},{Text("HTTPS")},enabled=!busy)
+                        }
+                    }
                 } else {
                     if(visible.isEmpty()) item {Text(if(nodes.isEmpty()) "还没有节点，添加后开始检测。" else "没有匹配的节点，试试名称或地址。",style=MaterialTheme.typography.bodySmall)}
                     items(visible,key={it.id}) {node->
                         Surface(onClick={editing=node;error=""},enabled=!busy,shape=MaterialTheme.shapes.medium,color=MaterialTheme.colorScheme.surfaceContainerLow,
                             modifier=Modifier.fillMaxWidth().semantics {contentDescription="编辑节点 ${node.name}"}) {
                             Row(Modifier.padding(start=14.dp,end=4.dp,top=10.dp,bottom=10.dp),verticalAlignment=Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {Text(node.name,style=MaterialTheme.typography.titleSmall);Text(node.host,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
+                                Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+                                    Text(node.name,style=MaterialTheme.typography.titleSmall)
+                                    Text(node.host + if(node.https) " · HTTPS" else "",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                                 Icon(Icons.Default.Edit,null,modifier=Modifier.size(18.dp),tint=MaterialTheme.colorScheme.onSurfaceVariant)
                                 IconButton({nodes=nodes.filter {it.id!=node.id};error=""},enabled=!busy) {Icon(Icons.Default.Close,"删除节点 ${node.name}")}
                             }
@@ -72,8 +86,8 @@ private data class NodeDraft(val id: String=UUID.randomUUID().toString(),val nam
                     val draft=editing
                     if(draft!=null) {
                         val candidate=if(nodes.any {it.id==draft.id}) nodes.map {if(it.id==draft.id) draft.copy(name=draft.name.trim(),host=draft.host.trim()) else it} else nodes+draft.copy(name=draft.name.trim(),host=draft.host.trim())
-                        runCatching {SettingsInput.network(enabled,candidate.map {it.name to it.host})}.onSuccess {nodes=candidate;editing=null;error=""}.onFailure {error=it.message ?: "请检查节点"}
-                    } else runCatching {SettingsInput.network(enabled,nodes.map {it.name to it.host})}.onSuccess {save(it,onClose)}.onFailure {error=it.message ?: "请检查节点"}
+                        runCatching {candidate.asNetwork(enabled)}.onSuccess {nodes=candidate;editing=null;error=""}.onFailure {error=it.message ?: "请检查节点"}
+                    } else runCatching {nodes.asNetwork(enabled)}.onSuccess {save(it,onClose)}.onFailure {error=it.message ?: "请检查节点"}
                 },enabled=!busy) {Text(if(busy) "保存中…" else if(editing!=null) "完成编辑" else "保存")}
             }
             if(editing==null) Text("由运行 MyDesk 的电脑检测；搜索和排序不改变保存的节点。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)

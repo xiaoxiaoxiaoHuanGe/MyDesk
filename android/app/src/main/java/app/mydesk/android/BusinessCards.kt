@@ -29,16 +29,35 @@ import kotlinx.serialization.json.*
 
 private val serverResources=listOf("cpu" to "CPU","ram" to "内存","disk" to "磁盘")
 
-private fun JsonObject.serverSampleFailed()=text("retrying")=="true" || text("error","").isNotBlank()
+private fun JsonObject.serverSampleFailed()=text("retrying")=="true" || text("error","").isNotBlank() ||
+    (text("provider")=="agent" && text("status")!="up")
+
+@Composable private fun ServerAddress(server: JsonObject) {
+    val ip=server.text("ip","")
+    if(ip.isNotBlank()) Text(ip,style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable private fun AgentLastReport(server: JsonObject,zone: String) {
+    val time=server.text("updated_at","")
+    val label=when {
+        time.isNotBlank() -> "上次上报 ${date(time,zone)}"
+        server.text("status")=="down" -> "尚未收到上报"
+        else -> return
+    }
+    Text(label,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+}
 
 @Composable private fun ServerStatus(server: JsonObject) {
     val state=server.text("status")
+    val agent=server.text("provider")=="agent"
     val label=when {
+        agent && state=="down" -> "离线"
+        agent && state=="unknown" -> if(server.text("updated_at","").isBlank()) "等待首次上报" else "等待上报"
         server.text("error","").isNotBlank() -> if(server.text("provider")=="local") "采集异常" else "连接异常"
         server.text("retrying")=="true" -> "正在重试"
         else -> status(state)
     }
-    DeskStateBadge(label,server.serverSampleFailed() || state=="down" || state=="unknown")
+    DeskStateBadge(label,if(agent) state=="down" else server.serverSampleFailed() || state=="down" || state=="unknown")
 }
 
 @Composable internal fun ServerCard(snapshot: JsonObject,zone: String) {
@@ -58,16 +77,19 @@ private fun JsonObject.serverSampleFailed()=text("retrying")=="true" || text("er
                             Text(server.text("name"),Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
                             ServerStatus(server)
                         }
-                        if(server.serverSampleFailed()) {
+                        ServerAddress(server)
+                        val agent=server.text("provider")=="agent"
+                        val failed=server.serverSampleFailed()
+                        if(failed && !agent) {
                             val error=server.text("error","")
                             if(error.isNotBlank()) Text(error,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                             val time=server.text("updated_at","")
                             Text(if(time.isBlank()) "尚未成功采集" else "上次成功 ${date(time,zone)}",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                        } else {
+                        } else if(!failed) {
                             FlowRow(horizontalArrangement=Arrangement.spacedBy(14.dp)) {
                                 for((key,label) in serverResources) Text("$label ${serverMetric(server[key],"%")}",style=MaterialTheme.typography.bodySmall)
                             }
-                            if(server.text("provider")=="local") {
+                            if(agent || server.text("provider")=="local") {
                                 val network=server.obj("network")
                                 FlowRow(horizontalArrangement=Arrangement.spacedBy(14.dp)) {
                                     Text("上传 ${serverByteCount(network["sent_bytes_per_second"],true)}",style=MaterialTheme.typography.bodySmall)
@@ -75,6 +97,7 @@ private fun JsonObject.serverSampleFailed()=text("retrying")=="true" || text("er
                                 }
                             }
                         }
+                        if(agent) AgentLastReport(server,zone)
                     }
                 }
             }
@@ -89,7 +112,8 @@ private fun JsonObject.serverSampleFailed()=text("retrying")=="true" || text("er
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun ServerDetail(server: JsonObject,zone: String="Asia/Shanghai",onClose: ()->Unit) {
-    val local=server.text("provider")=="local"
+    val agent=server.text("provider")=="agent"
+    val hostMetrics=agent || server.text("provider")=="local"
     val failed=server.serverSampleFailed()
     val updated=server.text("updated_at","")
     DeskModalSheet(onDismissRequest=onClose,sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
@@ -101,17 +125,19 @@ private fun JsonObject.serverSampleFailed()=text("retrying")=="true" || text("er
             Surface(shape=MaterialTheme.shapes.large,color=MaterialTheme.colorScheme.surfaceContainerLow,modifier=Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
                     Text(server.text("name"),style=MaterialTheme.typography.headlineSmall,maxLines=2,overflow=TextOverflow.Ellipsis)
-                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                    ServerAddress(server)
+                    FlowRow(Modifier.fillMaxWidth(),itemVerticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
                         ServerStatus(server)
                         serverProviderNames[server.text("provider")]?.let {Text(it,style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)}
                     }
                     val error=server.text("error","")
                     if(error.isNotBlank()) Text(error,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.error)
-                    if(failed) Text(if(updated.isBlank()) "尚未成功采集" else "上次成功采集 ${date(updated,zone)}",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    if(agent) AgentLastReport(server,zone)
+                    else if(failed) Text(if(updated.isBlank()) "尚未成功采集" else "上次成功采集 ${date(updated,zone)}",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             if(failed && updated.isBlank()) return@Column
-            Text("资源占用",style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(if(agent && failed) "资源占用 · 上次上报" else "资源占用",style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.onSurfaceVariant)
             Surface(shape=MaterialTheme.shapes.large,color=MaterialTheme.colorScheme.surfaceContainerLow,modifier=Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(18.dp)) {
                     for((key,label) in serverResources) {
@@ -123,7 +149,7 @@ private fun JsonObject.serverSampleFailed()=text("retrying")=="true" || text("er
                     }
                 }
             }
-            Text("其他指标",style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(if(agent && failed) "其他指标 · 上次上报" else "其他指标",style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.onSurfaceVariant)
             Surface(shape=MaterialTheme.shapes.large,color=MaterialTheme.colorScheme.surfaceContainerLow,modifier=Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
                     Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
@@ -132,7 +158,7 @@ private fun JsonObject.serverSampleFailed()=text("retrying")=="true" || text("er
                     }
                     HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
                     val network=server["network"]
-                    if(local) {
+                    if(hostMetrics) {
                         val traffic=server.obj("network")
                         ServerDetailValue("上传速度",serverByteCount(traffic["sent_bytes_per_second"],true))
                         ServerDetailValue("下载速度",serverByteCount(traffic["received_bytes_per_second"],true))
@@ -140,15 +166,15 @@ private fun JsonObject.serverSampleFailed()=text("retrying")=="true" || text("er
                     if(network is JsonObject && ("sent_bytes" in network || "received_bytes" in network)) {
                         ServerDetailValue("累计上传",serverByteCount(network["sent_bytes"]))
                         ServerDetailValue("累计下载",serverByteCount(network["received_bytes"]))
-                    } else if(!local) ServerDetailValue("网络指标",serverMetric(network))
-                    if(local || server["uptime"] !in listOf(null,JsonNull)) ServerDetailValue("运行时间",serverUptime(server["uptime"]))
-                    if(!local || server["temperature"] !in listOf(null,JsonNull)) {
+                    } else if(!hostMetrics) ServerDetailValue("网络指标",serverMetric(network))
+                    if(hostMetrics || server["uptime"] !in listOf(null,JsonNull)) ServerDetailValue("运行时间",serverUptime(server["uptime"]))
+                    if(!hostMetrics || server["temperature"] !in listOf(null,JsonNull)) {
                         val temperature=if(server.text("provider","")=="1panel" && server["temperature"] in listOf(null,JsonNull)) "接口未提供" else serverMetric(server["temperature"]," °C")
                         ServerDetailValue("温度",temperature)
                     }
                 }
             }
-            if(!failed) Text("更新于 ${date(updated,zone)}",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            if(!failed && !agent) Text("更新于 ${date(updated,zone)}",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(8.dp))
         }
     }
@@ -202,7 +228,12 @@ private fun serverMetric(value: JsonElement?,suffix: String=""): String=when(val
             else -> {
                 Text("Internet · ${when(data.text("online")) { "true"->"在线"; "false"->"异常"; else->"未知" }}")
                 Text("Ping ${data.text("ping")} ms · 公网 IP ${data.text("public_ip")}")
-                data.rows("nodes").forEach { node -> Text("${node.text("name")} · ${when(node.text("online")) {"true"->"可达"; "false"->"不可达"; else->"未知"}} · ${node.text("ping")} ms") }
+                data.rows("nodes").forEach { node ->
+                    val method=if(node.text("method")=="https") "HTTPS" else "Ping"
+                    val state=when(node.text("online")) {"true"->"可达"; "false"->"不可达"; else->"未知"}
+                    val latency=node.text("ping","").let {if(it.isBlank()) "" else " $it ms"}
+                    Text("${node.text("name")} · $state · $method$latency")
+                }
             }
         }
         Text("检测位置：运行 MyDesk 的电脑或服务器",style=MaterialTheme.typography.bodySmall)
@@ -297,7 +328,8 @@ private fun serverMetric(value: JsonElement?,suffix: String=""): String=when(val
     }
 }
 
-@Composable internal fun IntegrationSettings(settings: JsonObject?,busy: Boolean,save: (JsonObject,()->Unit)->Unit,serverError: String="",checkTask: (String)->Unit={},feedback: String=serverError,checkService: (String,String)->Unit={_,_->}) {
+@Composable internal fun IntegrationSettings(settings: JsonObject?,busy: Boolean,save: (JsonObject,()->Unit)->Unit,serverError: String="",checkTask: (String)->Unit={},feedback: String=serverError,checkService: (String,String)->Unit={_,_->},
+    issueAgentCommand: (suspend (String)->String)?=null) {
     var section by rememberSaveable {mutableStateOf("")}
     DeskCard("外部服务接入") {
         val githubCount=(if(settings?.obj("github")?.isNotEmpty()==true) 1 else 0)+(settings?.obj("github_tasks")?.size ?: 0)
@@ -311,7 +343,7 @@ private fun serverMetric(value: JsonElement?,suffix: String=""): String=when(val
     }
     if(section.isNotEmpty() && settings!=null) {
         if(section=="github_all") GitHubTaskSettings(settings,busy,save,onClose={section=""},checkTask=checkTask,feedback=feedback)
-        else MultiServiceSettings(section=="gmail_accounts",settings,busy,save,onClose={section=""},feedback=feedback,check=checkService)
+        else MultiServiceSettings(section=="gmail_accounts",settings,busy,save,onClose={section=""},feedback=feedback,check=checkService,issueAgentCommand=issueAgentCommand)
     }
 }
 

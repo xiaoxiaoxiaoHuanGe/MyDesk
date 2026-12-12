@@ -218,7 +218,7 @@ private fun headerBackdrop(skin:String,dark:Boolean,colors:ColorScheme):Modifier
 
 @Composable internal fun DeskHeader(
     title:String,subtitle:String,connected:Boolean?=null,quoteCredit:String="",onQuoteClick:(()->Unit)?=null,
-    footer:(@Composable ()->Unit)?=null
+    quoteBusy:Boolean=false,footer:(@Composable ()->Unit)?=null
 ) {
     val skin=LocalDeskSkin.current
     val colors=MaterialTheme.colorScheme
@@ -237,7 +237,8 @@ private fun headerBackdrop(skin:String,dark:Boolean,colors:ColorScheme):Modifier
                 Text(title,modifier=Modifier.fillMaxWidth().semantics {heading()},textAlign=TextAlign.Center,
                     style=MaterialTheme.typography.headlineSmall,color=if(skin=="iris") colors.primary else colors.onSurface)
                 if(subtitle.isNotEmpty()) Column(
-                    Modifier.fillMaxWidth().then(if(onQuoteClick!=null) Modifier.heightIn(min=48.dp).clickable(onClickLabel="查看一言出处",onClick=onQuoteClick) else Modifier),
+                    Modifier.fillMaxWidth().then(if(onQuoteClick!=null) Modifier.heightIn(min=48.dp)
+                        .clickable(enabled=!quoteBusy,role=Role.Button,onClickLabel="换一句诗词",onClick=onQuoteClick) else Modifier),
                     verticalArrangement=Arrangement.spacedBy(4.dp),horizontalAlignment=Alignment.CenterHorizontally) {
                     Text(subtitle,modifier=Modifier.fillMaxWidth(),textAlign=TextAlign.Center,color=colors.onSurface,
                         style=if(skin=="ink") MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium)

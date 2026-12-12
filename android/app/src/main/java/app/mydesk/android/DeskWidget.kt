@@ -14,7 +14,6 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
@@ -167,7 +166,7 @@ class DeskWidget:AppWidgetProvider() {
 
         suspend fun saveIp(graph:AppGraph,localIp:LocalIpState) {
             val at=localIp.updatedAt ?: return
-            val ip=localIp.exits.firstOrNull {it.endpoint.id=="foreign"} ?: return
+            val ip=localIp.preferredExit ?: localIp.exits.firstOrNull() ?: return
             withContext(Dispatchers.IO) {
                 val text=when(ip.status) {
                     IpExitStatus.SUCCESS -> listOf(ip.location,ip.ip).filter(String::isNotBlank).joinToString("  ")
@@ -207,16 +206,10 @@ class DeskWidgetWorker(context:Context,parameters:WorkerParameters):CoroutineWor
             return Result.success()
         }
         val server=graph.state.value.server
-        val endpoint=localIpEndpoints.first {it.id=="foreign"}
-        val exit=try {
-            LocalIpClient().fetch(endpoint)
-        } catch(cancel:CancellationException) {
-            throw cancel
-        } catch(_:Exception) {
-            IpExitResult(endpoint,IpExitStatus.FAILED)
-        }
+        val started=Instant.now()
+        val exit=fetchPreferredExit(LocalIpClient()::fetch)
         if(graph.state.value.authenticated && graph.state.value.server==server) {
-            DeskWidget.saveIp(graph,LocalIpState(listOf(exit),updatedAt=Instant.now()))
+            DeskWidget.saveIp(graph,LocalIpState(listOf(exit),updatedAt=started))
             graph.requestSync()
         }
         return Result.success()
