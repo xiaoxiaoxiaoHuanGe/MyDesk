@@ -17,6 +17,7 @@ from .app_updates import AppUpdates
 from .inbox import IncomingError
 from .auth import Auth
 from .assistant import Assistant
+from .agent import AgentError
 from .host_metrics import host_metrics_available
 from .config import Settings,mail_accounts,server_sources
 from .domain import Desk
@@ -83,7 +84,9 @@ def create_app(directory, scheduling=True, trusted_proxies=()):
                 raise web.HTTPForbidden(text='请求来源无效')
             incoming=request.method=='POST' and re.fullmatch(r'/api/incoming/feishu/[a-f0-9]{32}/[a-f0-9]{64}',request.path) is not None
             qr_public=(request.path=='/api/qr-login' and request.method=='POST') or (request.method=='GET' and re.fullmatch(r'/api/qr-login/[a-f0-9]{32}',request.path))
-            private=request.path.startswith('/api/') and not qr_public and request.path not in ('/api/login','/api/notification-action') and not request.path.startswith('/api/webhook/') and not incoming
+            agent_machine=(request.method=='POST' and request.path in ('/api/agent/enroll','/api/agent/report')) or (
+                request.method=='GET' and request.path=='/api/agent/install.sh')
+            private=request.path.startswith('/api/') and not qr_public and request.path not in ('/api/login','/api/notification-action') and not request.path.startswith('/api/webhook/') and not incoming and not agent_machine
             if private:
                 session=await asyncio.to_thread(auth.session,request.cookies.get(COOKIE))
                 if not session:
@@ -95,6 +98,8 @@ def create_app(directory, scheduling=True, trusted_proxies=()):
                     await asyncio.to_thread(auth.persist_session,session['id'])
                     request['session']={**session,'expires':None}
             response=await handler(request)
+        except AgentError as exc:
+            response=web.json_response({'error':str(exc)},status=exc.status)
         except IncomingError as exc:
             response=web.json_response({'code':exc.status,'msg':str(exc)},status=exc.status,headers={'Retry-After':'60'} if exc.status==429 else None)
         except web.HTTPException as exc:
@@ -315,8 +320,35 @@ def create_app(directory, scheduling=True, trusted_proxies=()):
 
     async def get_settings(request):
         public = settings.public()
-        public['capabilities'] = {'local_monitor':host_metrics_available()}
+        public['capabilities'] = {'local_monitor':host_metrics_available(),'agent_monitor':request.secure,'https_probe':True}
         return web.json_response(public)
+
+    async def agent_endpoint(request):
+        if not request.secure:
+            raise web.HTTPForbidden(text='Agent 需要 HTTPS 连接')
+        if request.path=='/api/agent/install.sh':
+            installer=Path(__file__).with_name('agent_install.sh')
+            return web.Response(text=installer.read_text(encoding='utf-8'),content_type='text/plain')
+        rt=await runtime()
+        if request.path=='/api/agent/issue':
+            data=await request.json()
+            if not isinstance(data,dict) or not isinstance(data.get('id'),str):
+                raise web.HTTPBadRequest(text='请指定已保存的服务器')
+            key=data['id']
+            spec=server_sources(rt.config).get(key)
+            result=await rt.executor(rt.agents.issue,key,spec,now_utc())
+        else:
+            auth_header=request.headers.get('Authorization','')
+            if not re.fullmatch(r'Bearer [A-Za-z0-9_-]{43}',auth_header):
+                raise AgentError()
+            credential=auth_header[7:]
+            if request.path=='/api/agent/enroll':
+                result=await rt.executor(rt.agents.enroll,rt.config,credential,now_utc())
+            else:
+                payload=await request.clone(client_max_size=8192).json()
+                result=await rt.executor(rt.agents.report,rt.config,credential,payload,now_utc())
+            await rt.publish()
+        return web.json_response(result)
 
     async def reset_runtime(rt, incoming):
         rt.config={**settings.value,'notify_targets':[]}
@@ -351,7 +383,14 @@ def create_app(directory, scheduling=True, trusted_proxies=()):
 
     async def save_settings(request):
         try:
-            return web.json_response(await apply_settings(await request.json()))
+            incoming=await request.json()
+            # Older apps only send name and host; keep an existing probe method on edit.
+            if isinstance(incoming,dict) and isinstance(incoming.get('network'),dict):
+                methods={n['host']:n.get('method','ping') for n in settings.value.get('network',{}).get('nodes',[])}
+                for node in incoming['network'].get('nodes',[]):
+                    if isinstance(node,dict) and 'method' not in node:
+                        node['method']=methods.get(node.get('host'),'ping')
+            return web.json_response(await apply_settings(incoming))
         except ValueError as exc:
             raise web.HTTPBadRequest(text=str(exc)) from None
 
@@ -539,6 +578,10 @@ def create_app(directory, scheduling=True, trusted_proxies=()):
     app.cleanup_ctx.append(lifecycle)
     app.on_shutdown.append(shutdown)
     app.router.add_post('/api/assistant/{action}',assistant_action)
+    app.router.add_get('/api/agent/install.sh',agent_endpoint)
+    app.router.add_post('/api/agent/issue',agent_endpoint)
+    app.router.add_post('/api/agent/enroll',agent_endpoint)
+    app.router.add_post('/api/agent/report',agent_endpoint)
     app.router.add_get('/health',health)
     app.router.add_post('/api/login',login)
     app.router.add_post('/api/qr-login',qr_start)

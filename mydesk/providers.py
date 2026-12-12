@@ -284,6 +284,30 @@ async def ping_node(name, host):
     return {**result, 'online': True, 'ping': float(match[1]) if match else None}
 
 
+async def https_node(session, name, host):
+    """Measure the configured HTTPS service, including TLS verification."""
+    result = dict(name=name, host=host, method='https', online=False, ping=None)
+    if not re.fullmatch(r'[A-Za-z0-9.\-:]+',host) or host.startswith('-'):
+        return {**result,'error':'HTTPS 节点地址无效'}
+    if ':' in host:
+        try:
+            host=f'[{ipaddress.IPv6Address(host)}]'
+        except ValueError:
+            return {**result,'error':'HTTPS 节点地址无效'}
+    for attempt in range(2):
+        started=time.monotonic()
+        try:
+            async with session.get(f'https://{host}/',timeout=ClientTimeout(total=6),allow_redirects=False) as response:
+                if 200<=response.status<400:
+                    return {**result,'online':True,'ping':round((time.monotonic()-started)*1000,1)}
+                return {**result,'error':f'HTTPS 返回 HTTP {response.status}'}
+        except (ClientError, asyncio.TimeoutError, OSError) as exc:
+            if attempt:
+                reason='HTTPS 检测超时' if isinstance(exc,asyncio.TimeoutError) else 'HTTPS 连接失败，请检查域名与证书'
+                return {**result,'error':reason}
+            await asyncio.sleep(0.35)
+
+
 async def poll_network(session, config):
     async def check(url):
         try:
@@ -299,7 +323,9 @@ async def poll_network(session, config):
                 public_ip = str(ipaddress.ip_address((await response.text()).strip()))
     except (ValueError, ClientError, asyncio.TimeoutError):
         pass
-    nodes = await asyncio.gather(*(ping_node(node['name'], node['host']) for node in config.get('nodes', [])))
+    nodes = await asyncio.gather(*(
+        https_node(session,node['name'],node['host']) if node.get('method')=='https'
+        else ping_node(node['name'],node['host']) for node in config.get('nodes', [])))
     return {'online': any(checks), 'public_ip': public_ip, 'nodes': nodes,
             'ping': next((n['ping'] for n in nodes if n['online']), None)}
 

@@ -1,6 +1,7 @@
 """Public Hitokoto short quotes. No accounts, credentials or device data are sent."""
+import asyncio
 import json
-from uuid import UUID
+from uuid import UUID, uuid4
 from aiohttp import ClientTimeout
 
 URL='https://v1.hitokoto.cn/?c=i&min_length=8&max_length=32'
@@ -16,6 +17,7 @@ async def poll_quote(session,url=URL):
             chunks.append(chunk)
         value=json.loads(b''.join(chunks))
     if not isinstance(value,dict):raise ValueError('一言格式无效')
+    if value.get('type','i')!='i':raise ValueError('一言类别无效')
     text=value.get('hitokoto')
     if not isinstance(text,str) or not 1<=len(text.strip())<=48 or any(ord(c)<32 for c in text.strip()):
         raise ValueError('一言内容无效')
@@ -26,3 +28,13 @@ async def poll_quote(session,url=URL):
     try:link+='?uuid='+str(UUID(value.get('uuid','')))
     except (ValueError,TypeError,AttributeError):pass
     return dict(text=text.strip(),source=label('from'),author=label('from_who'),url=link)
+
+
+async def next_quote(session, previous_text: str):
+    """Bypass cached responses and retry a repeat once within one request budget."""
+    async with asyncio.timeout(5):
+        for _ in range(2):
+            quote = await poll_quote(session, f'{URL}&_={uuid4().hex}')
+            if quote['text'] != previous_text.strip():
+                return quote
+    raise ValueError('暂时没有新的诗词')

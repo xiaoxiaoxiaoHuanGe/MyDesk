@@ -1,5 +1,6 @@
 """Validated, atomic MyDesk-only configuration. Secrets never appear in public settings."""
 import copy
+import ipaddress
 import json
 import re
 import secrets
@@ -19,6 +20,19 @@ def server_sources(value):
     if 'server_sources' in value:return value['server_sources']
     old=value.get('beszel')
     return {'legacy':{**old,'name':old.get('name','Beszel'),'provider':'beszel','enabled':True}} if old else {}
+
+
+def _server_ip(item):
+    address = item.get('ip', '')
+    if not isinstance(address, str) or '%' in address:
+        raise ValueError('请填写有效的 IPv4 或 IPv6 地址')
+    if not address.strip():
+        item.pop('ip', None)
+        return
+    try:
+        item['ip'] = str(ipaddress.ip_address(address.strip()))
+    except ValueError:
+        raise ValueError('请填写有效的 IPv4 或 IPv6 地址') from None
 
 
 class Settings:
@@ -53,6 +67,7 @@ class Settings:
                 secret='api_key' if item.get('provider')=='1panel' else 'password'
                 item['credential_set']=bool(item.get(secret))
                 item.pop('password',None);item.pop('api_key',None)
+                item.pop('agent_id',None)
         result.pop('webhook_id',None)
         result.pop('notify_targets',None)
         for task in result.get('github_tasks',{}).values():
@@ -78,12 +93,17 @@ class Settings:
                 for item_id,spec in item.items():
                     if not isinstance(spec,dict):raise ValueError('接入配置格式无效')
                     entry={k:v for k,v in spec.items() if k!='credential_set'}
-                    if key=='server_sources' and entry.get('provider')=='local':
-                        # An explicit switch must not carry over the previous panel's credentials.
+                    old=previous.get(item_id,{})
+                    if key=='server_sources' and entry.get('provider') in ('local','agent'):
+                        # A new/recreated source must never inherit another agent's enrollment.
+                        if entry['provider']=='agent':
+                            if 'agent_id' in entry:
+                                raise ValueError('不支持指定 Agent 绑定标识')
+                            binding = old.get('agent_id') if old.get('provider')=='agent' else None
+                            entry['agent_id'] = binding or secrets.token_hex(16)
                         entries[item_id]=entry
                         continue
                     secret='api_key' if entry.get('provider')=='1panel' else 'password'
-                    old=previous.get(item_id,{})
                     identity=('username',) if key=='gmail_accounts' else ('provider','url','email')
                     if not entry.get(secret):
                         if old and any(entry.get(field)!=old.get(field) for field in identity):
@@ -127,7 +147,7 @@ class Settings:
                 if not filtered.get(credential):
                     value[key][credential]=previous_value.get(key,{}).get(credential,'')
             else:
-                value[key]=item
+                value[key]=copy.deepcopy(item)
         try:
             ZoneInfo(value['timezone'])
         except (ZoneInfoNotFoundError,TypeError,ValueError):
@@ -142,6 +162,8 @@ class Settings:
         for node in net.get('nodes',[]):
             if not isinstance(node,dict) or not node.get('name') or not re.fullmatch(r'[a-zA-Z0-9:.\-]+',str(node.get('host',''))) or str(node['host']).startswith('-'):
                 raise ValueError('网络节点需要名称和有效的域名或 IP')
+            if node.setdefault('method', 'ping') not in ('ping', 'https'):
+                raise ValueError('网络检测方式需要为 Ping 或 HTTPS')
         if not isinstance(value.get('expected_tasks'),dict) or len(value['expected_tasks'])>100:
             raise ValueError('任务配置无效')
         for task in value['expected_tasks'].values():
@@ -165,13 +187,19 @@ class Settings:
                 item.setdefault('enabled',True)
                 if not isinstance(item.get('name'),str) or not 1<=len(item['name'].strip())<=80 or type(item['enabled']) is not bool:raise ValueError('请填写接入名称及有效启用状态')
                 item['name']=item['name'].strip()
-                if collection=='server_sources' and item.get('provider')=='local':
-                    if item.keys()-{'name','provider','enabled'}:
-                        raise ValueError('本机监控只需名称和启用状态')
-                    if ('local',) in identities:
-                        raise ValueError('只能添加一个 MyDesk 宿主机')
-                    identities.add(('local',))
-                    continue
+                if collection=='server_sources':
+                    _server_ip(item)
+                    if item.get('provider') in ('local','agent'):
+                        fields={'name','provider','enabled','ip'}
+                        if item['provider']=='agent':
+                            fields.add('agent_id')
+                        elif ('local',) in identities:
+                            raise ValueError('只能添加一个 MyDesk 宿主机')
+                        else:
+                            identities.add(('local',))
+                        if item.keys()-fields:
+                            raise ValueError('包含不支持的接入配置项')
+                        continue
                 if collection=='gmail_accounts':
                     fields={'name','username','password','limit','enabled','host','mailbox','proxy'}
                     validate_proxy(item.get('proxy'))
@@ -182,7 +210,7 @@ class Settings:
                     identity=item['username'].lower();secret='password'
                 else:
                     if item.get('provider') not in ('1panel','beszel'):raise ValueError('服务器接入类型无效')
-                    fields={'name','provider','url','enabled'}|({'api_key','signature'} if item['provider']=='1panel' else {'email','password','public_url'})
+                    fields={'name','provider','url','enabled','ip'}|({'api_key','signature'} if item['provider']=='1panel' else {'email','password','public_url'})
                     if not isinstance(item.get('url'),str) or not 1<=len(item['url'])<=2048:raise ValueError('服务器地址无效')
                     try:url=urlsplit(item.get('url',''));port=url.port
                     except ValueError:raise ValueError('服务器地址无效') from None

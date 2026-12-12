@@ -10,7 +10,8 @@ from .providers import GitHub, Beszel, OnePanel, fetch_mail_body, poll_mail, pol
 from .config import mail_accounts,server_sources
 from .mail_proxy import MailProxyError
 from .github_checkins import CheckinPoller, task_binding, legacy_binding
-from .daily_quote import poll_quote,FALLBACK
+from .daily_quote import poll_quote, next_quote, FALLBACK
+from .agent import AgentStore
 from .inbox import Inbox
 from .step_plans import StepPlans
 from .attention import actionable_attention
@@ -39,6 +40,7 @@ class Runtime:
         self.quote_lock=asyncio.Lock()
         self.configure_checkins()
         self.inbox = Inbox(desk)
+        self.agents = AgentStore(desk)
         self.step_plans = StepPlans(desk)
         self.step_dispatch_lock = asyncio.Lock()
 
@@ -79,6 +81,7 @@ class Runtime:
             await self.changed(await self.snapshot())
 
     async def snapshot(self, now=None):
+        now = now or now_utc()
         active={key:spec for key,spec in self.config.get('github_tasks',{}).items() if spec.get('enabled',True)}
         expected={**self.config.get('expected_tasks',{}),**{'github.'+key:dict(name=spec['name'],max_age_hours=spec.get('max_age_hours',36)) for key,spec in active.items()}}
         state=await self.db('snapshot',now or now_utc(),expected,self.config.get('stale_seconds',300))
@@ -118,7 +121,24 @@ class Runtime:
         if self.notification_error:
             state['attention'].append(dict(kind='integration', id='notifications', title='手机通知', message=self.notification_error))
         state['capabilities']={'random_steps':True,'app_updates':True,'inbox':True,
-                               'local_monitor':host_metrics_available()}
+                               'local_monitor':host_metrics_available(),'agent_monitor':True,'https_probe':True}
+        sources = server_sources(self.config)
+        if any(spec.get('enabled',True) and spec['provider']=='agent' for spec in sources.values()):
+            # Push receipts have their own timestamps and must never refresh a stale local sample.
+            arrivals = await self.executor(self.agents.rows,self.config,now)
+            feed = state['feeds'].setdefault('servers',dict(data={'items':[]},updated_at=None,stale=False))
+            feed['data'].setdefault('items',[]).extend(arrivals)
+            timestamps = [item['updated_at'] for item in arrivals if item.get('updated_at')]
+            if timestamps and not feed['stale']:
+                feed['updated_at'] = max(timestamps+[feed.get('updated_at') or ''])
+            for item in arrivals:
+                if item['status']=='down':
+                    state['attention'].append(dict(kind='server',id=item['id'],title=item['name'],
+                                                  message='已超过 3 分钟未收到 Agent 上报'))
+        for item in state['feeds'].get('servers',{}).get('data',{}).get('items',[]):
+            address = sources.get(item.get('source_id'),{}).get('ip')
+            if address:
+                item['ip'] = address
         state['inbox']=await self.executor(self.inbox.snapshot,now or now_utc())
         state['wxstep_plan']=await self.steps_db('snapshot')
         run=state['wxstep_plan']['run']
@@ -141,6 +161,18 @@ class Runtime:
         now = now or now_utc()
         if action == 'snapshot':
             return await self.snapshot(now)
+        if action == 'quote/next':
+            async with self.quote_lock:
+                cache = await self.db('feed_data','daily_quote')
+                try:
+                    result = await next_quote(self.session,cache.get('text',''))
+                except Exception:
+                    raise ValueError('一言暂时无法更新，请稍后再试') from None
+                today = now.astimezone(ZoneInfo(self.config.get('timezone','Asia/Shanghai'))).date()
+                verse = {**result,'date':today.isoformat()}
+                await self.db('set_feed','daily_quote',verse,now)
+            await self.publish()
+            return verse
         if action == 'sync/all':
             # Share overlapping manual refreshes; a disconnected caller must not
             # cancel the refresh another phone is waiting for.
@@ -184,6 +216,11 @@ class Runtime:
             entries=mail_accounts(self.config) if kind=='mail' else server_sources(self.config) if kind=='servers' else {}
             spec=entries.get(key)
             if not spec:raise ValueError('请先保存此接入')
+            if kind=='servers' and spec['provider']=='agent':
+                row = await self.executor(self.agents.row,key,spec,now)
+                if row['status']!='up':
+                    raise ValueError('已超过 3 分钟未收到上报' if row['status']=='down' else '等待 Agent 首次上报')
+                return dict(connected=True,message='Agent 在线，最近一次上报正常')
             if kind=='servers' and spec['provider']=='local':
                 try:
                     await poll_host_metrics()
@@ -334,7 +371,7 @@ class Runtime:
                         await self.db('report_task',event,now)
                     await self.db('set_feed','github_tasks',data,now)
                 operations.append(checkins())
-            if any(s.get('enabled',True) for s in server_sources(self.config).values()):
+            if any(s.get('enabled',True) and s['provider']!='agent' for s in server_sources(self.config).values()):
                 operations.append(save('servers',lambda:self.poll_servers(now)))
             if any(s.get('enabled',True) for s in mail_accounts(self.config).values()) and (force or not self.last_mail_poll or (now - self.last_mail_poll).total_seconds() >= 120):
                 self.last_mail_poll = now
@@ -414,5 +451,6 @@ class Runtime:
                 except Exception:
                     return [dict(id=key,name=spec['name'],source_id=key,source_name=spec['name'],provider=spec['provider'],status='unknown',cpu=None,ram=None,disk=None,
                                  error='监控连接异常，请检查地址、凭据、网络与访问白名单',updated_at=None)]
-        rows=await asyncio.gather(*(poll(key,spec) for key,spec in server_sources(self.config).items() if spec.get('enabled',True)))
+        rows=await asyncio.gather(*(poll(key,spec) for key,spec in server_sources(self.config).items()
+                                    if spec.get('enabled',True) and spec['provider']!='agent'))
         return {'items':[item for group in rows for item in group]}
