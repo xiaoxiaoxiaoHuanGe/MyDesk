@@ -33,11 +33,19 @@ class MyDeskApi(val base: String, val vault: SessionVault, client: OkHttpClient 
     suspend fun request(path: String, method: String="GET", body: JsonElement?=null): JsonElement = withContext(Dispatchers.IO) {
         require(path.startsWith("/api/") && !path.contains(".."))
         val builder=Request.Builder().url(base+path).header("Accept","application/json").header("X-MyDesk-Client","android")
+            .header("X-MyDesk-Monthly","1")
         if (vault.cookie.isNotEmpty()) builder.header("Cookie",vault.cookie)
         if (method != "GET" && vault.csrf.isNotEmpty()) builder.header("X-MyDesk-CSRF",vault.csrf)
         builder.method(method,if (method in setOf("GET","HEAD")) null else (body?.toString() ?: "{}").toRequestBody("application/json".toMediaType()))
         val fullRefresh=path == "/api/command" && method == "POST" && (body as? JsonObject)?.text("action") == "sync/all"
-        val transport=if(fullRefresh) client.newBuilder().readTimeout(180,java.util.concurrent.TimeUnit.SECONDS).build() else client
+        val transport=when {
+            path.startsWith("/api/assistant/") -> client.newBuilder()
+                .readTimeout(180, java.util.concurrent.TimeUnit.SECONDS)
+                .retryOnConnectionFailure(false)
+                .build()
+            fullRefresh -> client.newBuilder().readTimeout(180,java.util.concurrent.TimeUnit.SECONDS).build()
+            else -> client
+        }
         transport.newCall(builder.build()).execute().use { response ->
             if (response.code == 401) { vault.cookie=""; vault.csrf="" }
             val result=runCatching { deskJson.parseToJsonElement(response.body?.string() ?: "{}") }.getOrElse { throw IOException("服务器响应格式无效") }

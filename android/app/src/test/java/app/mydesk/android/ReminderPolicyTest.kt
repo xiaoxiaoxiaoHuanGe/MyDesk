@@ -5,6 +5,17 @@ import org.junit.Test
 import java.time.Instant
 
 class ReminderPolicyTest {
+    @Test fun monthlyOfflineProjectionClipsFebruaryThenKeepsTheOriginalDay() {
+        val rule=deskJson.decodeFromString<ReminderRepeat>("""{"days":[],"day_of_month":31,"hour":8,"minute":0,"timezone":"UTC","seed":"m"}""")
+        val cached=Reminder("month","费用","2023-01-31T08:00:00Z","pending","old",rule)
+        val march=Instant.parse("2024-03-20T12:00:00Z")
+        val projected=currentOccurrence(cached,march)
+        assertEquals("每月 31 日",rule.label())
+        assertEquals("2024-02-29T08:00:00Z",projected.remindAt)
+        assertEquals("2024-03-31T08:00:00Z",followingOccurrence(projected,march).remindAt)
+        assertEquals("2024-03-31T08:00:00Z",currentOccurrence(cached,Instant.parse("2024-03-31T08:00:00Z")).remindAt)
+    }
+
     @Test fun nextMinuteRollsTheDateAndHourAtMidnight() {
         val result=nextReminderMinute(Instant.parse("2026-10-16T15:59:50Z"),java.time.ZoneId.of("Asia/Shanghai"))
         assertEquals("2026-10-17T00:00+08:00[Asia/Shanghai]",result.toString())

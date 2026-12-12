@@ -72,6 +72,11 @@ import kotlinx.serialization.json.*
                         Row(Modifier.padding(16.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
                             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(6.dp)) {
                                 Text(stepPlanName(run.text("name")),style=MaterialTheme.typography.titleSmall)
+                                val params=run.obj("params")
+                                if(params.containsKey("duration_minutes")) {
+                                    Text("目标 ${params.text("target")} 步 · ${params.text("duration_minutes")} 分钟",
+                                        style=MaterialTheme.typography.bodySmall)
+                                }
                                 Text("${date(run.text("started_at"),zone)} · 成功 ${run.text("success_count","0")} 次",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             DeskStateBadge(stepPlanLabel(run.text("status")),run.text("status")=="paused")
@@ -127,7 +132,8 @@ import kotlinx.serialization.json.*
         }}
         item {Text("${date(run.text("started_at"),zone)} 开始",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
         item {DeskCard("本轮概况") {
-            if(run.text("status") in setOf("waiting","running","paused")) {
+            val active=run.text("status") in setOf("waiting","running","paused")
+            if(active) {
                 StepPlanStatus(run,zone,busy,{action->command("wxstep/plan/$action",buildJsonObject {put("run_id",id)})},{scope.launch {fetch(false)}})
             } else {
                 Text("${run.text("last_success","—").let {if(it=="null") "—" else it}} 步",style=MaterialTheme.typography.headlineSmall)
@@ -137,7 +143,9 @@ import kotlinx.serialization.json.*
                 }
             }
             val p=run.obj("params")
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+            if(p.containsKey("duration_minutes")) {
+                if(!active) TimedStepPlan(run)
+            } else Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp)) {
                 Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(6.dp)) {Text("起始 ${p.text("start")} 步");Text(if(p.text("random_percent","0")=="10") "基准 +${p.text("increment")} 步 · ±10%" else "每次 +${p.text("increment")} 步")}
                 Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(6.dp)) {Text("终止 ${p.text("target")} 步");Text("间隔 ${p.text("interval_minutes")} 分钟")}
             }

@@ -342,16 +342,18 @@ class AccessibleLayoutTest {
         assertEquals(viewport.center.x,title.center.x,1f)
     }
 
-    @Test fun attentionCardStaysTheSameSizeAndItsLastItemIsReachableByScrolling() {
+    @Test fun emptyAttentionShrinksAndItemsScrollWithTheWholePage() {
         val entries=mutableStateOf(emptyList<JsonObject>())
-        largeContent {Column {WorkbenchAttentionCard(entries.value,true);androidx.compose.material3.Text("下方卡片")}}
+        largeContent {androidx.compose.foundation.lazy.LazyColumn(Modifier.testTag("feed")) {
+            item {WorkbenchAttentionCard(entries.value,true)}
+            item {androidx.compose.material3.Text("下方卡片")}
+        }}
         val before=compose.onNodeWithTag("attention-card").fetchSemanticsNode().boundsInRoot.height
-        val nextBefore=compose.onNodeWithText("下方卡片").fetchSemanticsNode().boundsInRoot.top
+        compose.onNodeWithText("暂无待处理事项").assertIsDisplayed()
         compose.runOnIdle {entries.value=(0..19).map {buildJsonObject {put("title","事项 $it");put("message","需要确认这个任务的执行状态")}}}
-        assertEquals(before,compose.onNodeWithTag("attention-card").fetchSemanticsNode().boundsInRoot.height,1f)
-        assertEquals(nextBefore,compose.onNodeWithText("下方卡片").fetchSemanticsNode().boundsInRoot.top,1f)
-        compose.onNodeWithTag("attention-list").performScrollToNode(hasText("事项 19"))
-        compose.onNodeWithText("事项 19").assertIsDisplayed()
+        assertTrue(compose.onNodeWithTag("attention-card").fetchSemanticsNode().boundsInRoot.height>before)
+        compose.onNodeWithTag("feed").performScrollToNode(hasText("下方卡片"))
+        compose.onNodeWithText("下方卡片").assertIsDisplayed()
     }
 
     @Test @Config(fontScale=1f) fun allMailboxesShowLatestThreeWithSourcesAndSelectionKeepsItsOwnWindow() {

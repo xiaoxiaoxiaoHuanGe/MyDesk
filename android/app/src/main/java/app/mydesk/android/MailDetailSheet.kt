@@ -21,7 +21,10 @@ import kotlinx.serialization.json.JsonObject
     var attempt by remember(id) {mutableIntStateOf(0)}
     LaunchedEffect(id,account,attempt) {
         failure=""
-        try {detail=graph.mailDetail(account,id.removePrefix("$account:"))}
+        try {
+            detail=graph.mailDetail(account,id.removePrefix("$account:"))
+            graph.markSeen(listOf(mailSeenKey(mail)))
+        }
         catch(error: CancellationException) {throw error}
         catch(error: Exception) {failure=error.message ?: "无法读取邮件正文"}
     }

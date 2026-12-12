@@ -41,7 +41,9 @@ internal fun stepPresetSelection(plan: JsonObject): String {
         }
         Text("${run.text("last_success","—").let {if(it=="null") "—" else it}} 步",style=MaterialTheme.typography.headlineSmall)
         Text("最近成功提交 · 成功 ${run.text("success_count","0")} 次",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-        Text("终止步数 ${run.obj("params").text("target")} 步",style=MaterialTheme.typography.bodySmall)
+        val params=run.obj("params")
+        if(params.containsKey("duration_minutes")) TimedStepPlan(run)
+        else Text("终止步数 ${params.text("target")} 步",style=MaterialTheme.typography.bodySmall)
         val current=run.obj("current_job")
         if(current.isNotEmpty()) Text("当前提交 ${current.text("steps")} 步 · ${status(current.text("status"))}",style=MaterialTheme.typography.bodySmall)
         else run.text("next_at","").takeIf {it.isNotEmpty() && it!="null"}?.let {next->

@@ -1,0 +1,15 @@
+<resources>
+    <string name="shortcut_voice">AI 语音</string>
+    <string name="shortcut_reminder">新建提醒</string>
+    <string name="shortcut_steps">微信步数</string>
+    <string name="widget_name">MyDesk 工作台</string>
+    <string name="widget_description">每日一言、出口 IP、待处理事项和未读数</string>
+    <string name="widget_quote">行到水穷处，坐看云起时。</string>
+    <string name="widget_author">王维 · 终南别业</string>
+    <string name="widget_wait">等待更新</string>
+    <string name="widget_refresh">刷新工作台和本机 IP</string>
+    <string name="widget_pending">待处理</string>
+    <string name="widget_mail">未读邮件</string>
+    <string name="widget_notice">未读通知</string>
+    <string name="widget_empty">—</string>
+</resources>
