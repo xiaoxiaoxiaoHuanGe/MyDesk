@@ -100,6 +100,7 @@ class AccessibleLayoutTest {
         compose.onNodeWithText("服务器监控").performClick()
         compose.onNodeWithText("添加服务器").performScrollTo().performClick()
         compose.onNodeWithText("1Panel v2").assertExists()
+        compose.onNodeWithText("MyDesk 宿主机").assertDoesNotExist()
         for((label,value) in listOf("服务器名称" to "东京服务器","面板地址" to "https://panel.example.com:1234","API Key" to "panel-secret")) {
             compose.onNode(hasText(label) and hasSetTextAction()).performScrollTo().performTextReplacement(value)
         }
@@ -110,6 +111,47 @@ class AccessibleLayoutTest {
             assertEquals("panel-secret",row.text("api_key"))
             assertFalse(row.containsKey("password"))
         }
+    }
+
+    @Test @Config(fontScale=1f) fun localServerSwitchDropsOnlySelectedPanelsAddressAndCredentials() {
+        val settings=deskJson.parseToJsonElement("""{
+            "capabilities":{"local_monitor":true},
+            "server_sources":{
+                "home":{"provider":"1panel","name":"本地节点","url":"https://home.example.com","credential_set":true,"signature":"md5"},
+                "remote":{"provider":"1panel","name":"东京节点","url":"https://remote.example.com","credential_set":true}
+            }
+        }""").jsonObject
+        var saved: JsonObject?=null
+        largeContent {MultiServiceSettings(false,settings,false,{value,_->saved=value},{},initialId="home")}
+        compose.onNode(hasText("API Key") and hasSetTextAction()).performTextReplacement("discard-me")
+        compose.onNodeWithText("MyDesk 宿主机").performScrollTo().performClick()
+        for(label in listOf("面板地址","API Key","密码","API 签名","登录邮箱")) compose.onNodeWithText(label).assertDoesNotExist()
+        compose.onNodeWithText("保存服务器").performScrollTo().performClick()
+        compose.runOnIdle {
+            val entries=saved!!.obj("server_sources")
+            assertFalse(saved!!.containsKey("capabilities"))
+            assertEquals(buildJsonObject {put("name","本地节点");put("enabled",true);put("provider","local")},entries["home"])
+            assertEquals(settings.obj("server_sources")["remote"],entries["remote"])
+        }
+    }
+
+    @Test @Config(fontScale=1f) fun localServerCanCheckWithoutCredentialsAndCannotBeAddedTwice() {
+        val settings=deskJson.parseToJsonElement("""{"capabilities":{"local_monitor":true},"server_sources":{
+            "host":{"provider":"local","name":"本地节点","enabled":true,"credential_set":false}
+        }}""").jsonObject
+        var checked: Pair<String,String>?=null
+        largeContent {MultiServiceSettings(false,settings,false,{_,_->},{},check={kind,id->checked=kind to id})}
+        compose.onNodeWithText("待填写凭据").assertDoesNotExist()
+        compose.onNodeWithText("本地节点").performClick()
+        compose.onNodeWithText("API Key").assertDoesNotExist()
+        compose.onNodeWithText("密码").assertDoesNotExist()
+        compose.onNodeWithText("检查已保存的连接").performScrollTo().assertIsEnabled().performClick()
+        compose.runOnIdle {assertEquals("servers" to "host",checked)}
+        compose.onNodeWithContentDescription("返回接入列表").performScrollTo().performClick()
+        compose.onNodeWithText("添加服务器").performScrollTo().performClick()
+        compose.onNodeWithText("MyDesk 宿主机").assertDoesNotExist()
+        compose.onNodeWithText("1Panel v2").assertExists()
+        compose.onNodeWithText("Beszel").assertExists()
     }
 
     @Test @Config(fontScale=1f) fun mailCardSwitchesAccountsWithoutAnExternalOpenButton() {
@@ -747,6 +789,52 @@ class AccessibleLayoutTest {
         compose.onNodeWithText("累计下载").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("2.25 GiB").assertExists()
         compose.onNodeWithText("接口未提供").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test @Config(fontScale=1f) fun localServerDetailFollowsLiveIdAndLabelsCachedSamplesAfterFailures() {
+        fun snapshot(rate: Int,failures: Int=0)=buildJsonObject {
+            put("configured",buildJsonObject {put("servers",true)})
+            put("feeds",buildJsonObject {put("servers",buildJsonObject {put("data",buildJsonObject {put("items",buildJsonArray {
+                add(buildJsonObject {
+                    put("id","host");put("name","本地节点");put("provider","local");put("status",if(failures>=3) "unknown" else "up")
+                    put("cpu",13);put("ram",45);put("disk",62);put("uptime",93780)
+                    put("load",buildJsonArray {add(0.1);add(0.2);add(0.3)})
+                    put("network",buildJsonObject {put("sent_bytes_per_second",rate);put("received_bytes_per_second",0)})
+                    put("updated_at","2099-01-01T00:00:00Z")
+                    if(failures in 1..2) put("retrying",true)
+                    if(failures>=3) put("error","宿主机采集失败")
+                })
+            })})})})
+        }
+        val state=mutableStateOf(snapshot(1536))
+        largeContent {ServerCard(state.value,"Asia/Shanghai")}
+        compose.onNodeWithText("本地节点").performClick()
+        compose.onNodeWithText("MyDesk 宿主机").assertExists()
+        compose.onNodeWithText("1.50 KiB/s").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("0.00 B/s").assertExists()
+        compose.onNodeWithText("1 天 2 小时 3 分钟").assertExists()
+        compose.onNodeWithText("0.10 / 0.20 / 0.30").assertExists()
+        compose.onNodeWithText("温度").assertDoesNotExist()
+        compose.runOnIdle {state.value=snapshot(2048)}
+        compose.onNodeWithText("2.00 KiB/s").assertExists()
+        compose.runOnIdle {state.value=snapshot(2048,1)}
+        compose.onNodeWithText("上次成功采集 01-01 08:00").performScrollTo().assertIsDisplayed()
+        compose.runOnIdle {state.value=snapshot(2048,3)}
+        compose.onNodeWithText("上次成功采集 01-01 08:00").assertExists()
+        compose.onNodeWithText("13.00%").assertExists()
+        compose.onNodeWithText("2.00 KiB/s").assertExists()
+    }
+
+    @Test @Config(fontScale=1f) fun localServerMissingSamplesDoNotShowFakeRatesOrSuccessTime() {
+        val server=buildJsonObject {
+            put("provider","local");put("name","本地节点");put("status","unknown");put("retrying",true);put("updated_at",JsonNull)
+            put("network",buildJsonObject {put("sent_bytes_per_second",-1);put("received_bytes_per_second",JsonNull)})
+        }
+        largeContent {ServerDetail(server,"Asia/Shanghai") {}}
+        compose.onNodeWithText("正在重试").assertExists()
+        compose.onNodeWithText("尚未成功采集").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("0.00 B/s").assertDoesNotExist()
+        compose.onNodeWithText("未采集/s").assertDoesNotExist()
     }
 
     @Test fun serverDetailIncludesCollectedLoadNetworkAndMissingMetricStates() {
