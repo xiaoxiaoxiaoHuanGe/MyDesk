@@ -2,5 +2,6 @@
 !requirements.txt
 !mydesk/
 !mydesk/*.py
+!mydesk/agent_install.sh
 !deploy/
 !deploy/Dockerfile
