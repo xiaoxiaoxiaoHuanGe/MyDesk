@@ -30,6 +30,9 @@ class AssistantComposerTest {
     private val recording = mutableStateOf<String?>(null)
     private val busy = mutableStateOf(false)
     private var sent = ""
+    private val finishes = mutableListOf<Boolean>()
+    private var cancellations = 0
+    private var pressed = false
 
     private fun show() {
         compose.setContent {
@@ -38,11 +41,72 @@ class AssistantComposerTest {
                     AssistantComposer(
                         draft.value, { draft.value = it }, onSend = { sent = draft.value },
                         busy = busy.value, recordingStatus = recording.value,
-                        onVoiceClick = { recording.value = if (recording.value == null) "录音中 · 3 秒" else null }
+                        onVoiceClick = { recording.value = if (recording.value == null) "录音中 · 3 秒" else null },
+                        voiceModifier = Modifier.voicePress(
+                            busy = busy.value,
+                            recording = { recording.value != null },
+                            hasPermission = { true },
+                            begin = { fail("Microphone permission already granted") },
+                            start = { recording.value = "录音中 · 0 秒" },
+                            pressed = { pressed = it },
+                            finish = { sendNow ->
+                                finishes += sendNow
+                                recording.value = null
+                            },
+                            cancel = {
+                                cancellations++
+                                recording.value = null
+                            }
+                        )
                     )
                 }
             }
         }
+    }
+
+    @Test fun holdingVoiceSendsExactlyOnceOnRelease() {
+        show()
+        compose.onNodeWithContentDescription("语音输入").performTouchInput { down(center) }
+        compose.onNodeWithContentDescription("结束录音").assertIsDisplayed()
+        assertTrue(pressed)
+        assertTrue(finishes.isEmpty())
+        compose.onNodeWithContentDescription("结束录音").performTouchInput {
+            advanceEventTime(420L)
+            up()
+        }
+        compose.onNodeWithContentDescription("语音输入").assertIsDisplayed()
+        assertFalse(pressed)
+        assertEquals(listOf(true), finishes)
+        assertEquals(0, cancellations)
+    }
+
+    @Test fun releasingJustBeforeHoldThresholdKeepsRecordingUntilSecondTapWithoutSending() {
+        show()
+        compose.onNodeWithContentDescription("语音输入").performTouchInput {
+            down(center)
+            advanceEventTime(419L)
+            up()
+        }
+        compose.onNodeWithContentDescription("结束录音").assertIsDisplayed()
+        assertFalse(pressed)
+        assertTrue(finishes.isEmpty())
+        compose.onNodeWithContentDescription("结束录音").performTouchInput { click() }
+        compose.onNodeWithContentDescription("语音输入").assertIsDisplayed()
+        assertEquals(listOf(false), finishes)
+        assertEquals(0, cancellations)
+    }
+
+    @Test fun cancelledHoldDiscardsRecordingWithoutSending() {
+        show()
+        compose.onNodeWithContentDescription("语音输入").performTouchInput {
+            down(center)
+            advanceEventTime(600L)
+            cancel()
+        }
+        compose.onNodeWithContentDescription("语音输入").assertIsDisplayed()
+        assertFalse(pressed)
+        assertTrue(finishes.isEmpty())
+        assertEquals(1, cancellations)
     }
 
     @Test fun inputGrowsBetweenBottomAlignedActionsAndRejectsBlankMessages() {
