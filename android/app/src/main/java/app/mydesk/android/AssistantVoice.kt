@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.MediaRecorder
+import android.media.MicrophoneDirection
 import android.os.Build
 import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -24,40 +25,85 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 
 private const val HoldMillis = 420L
-private const val MaxMillis = 60000L
+internal const val MaxMillis = 60000L
 
-/** The app owns the audio descriptor only while the assistant is visible. */
-private class VoiceCapture {
+/** Unlink before capturing so even a crash leaves no audio file on disk. */
+private fun openRecording(context: Context): RandomAccessFile {
+    val path = File.createTempFile("desk-voice-", ".m4a", context.cacheDir)
+    val file = try {
+        RandomAccessFile(path, "rw")
+    } catch (error: Exception) {
+        path.delete()
+        throw error
+    }
+    try {
+        check(path.delete())
+        return file
+    } catch (error: Exception) {
+        file.close()
+        path.delete()
+        throw error
+    }
+}
+
+internal class VoiceCapture(
+    private val openAudio: (Context) -> RandomAccessFile = ::openRecording,
+    private val create: (Context) -> VoiceDevice = ::AndroidVoiceDevice
+) {
     var startedAt by mutableLongStateOf(0L)
         private set
-    private var recorder: MediaRecorder? = null
+    private var recorder: VoiceDevice? = null
     private var file: RandomAccessFile? = null
 
-    @Suppress("DEPRECATION")
+    private var attemptsLeft = 0
+
+    // The native audio session can appear slightly later than MediaRecorder.start().
+    fun refreshSuppression() {
+        val input = recorder ?: return
+        if (attemptsLeft == 0) return
+        attemptsLeft--
+        try {
+            if (input.suppressNoise()) attemptsLeft = 0
+        } catch (_: RuntimeException) {
+            // Some vendors expose an effect that is unusable on the selected route.
+            attemptsLeft = 0
+        }
+    }
+
     fun start(context: Context) {
         if (recorder != null) return
-        val path = File.createTempFile("desk-voice-", ".m4a", context.cacheDir)
         try {
-            val audio = RandomAccessFile(path, "rw")
-            file = audio
-            // Keep the open descriptor, with no voice file left on disk after a crash.
-            check(path.delete())
-            val input = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(context) else MediaRecorder()
+            startSource(context, MediaRecorder.AudioSource.VOICE_COMMUNICATION)
+        } catch (error: Exception) {
+            // Permission failures apply to both sources. Never retry with a live recorder.
+            if (error is SecurityException) throw error
+            startSource(context, MediaRecorder.AudioSource.MIC)
+        }
+    }
+
+    private fun startSource(context: Context, source: Int) {
+        val audio = openAudio(context)
+        file = audio
+        try {
+            val input = create(context)
             recorder = input
-            input.setAudioSource(MediaRecorder.AudioSource.MIC)
-            input.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-            input.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-            input.setAudioChannels(1)
-            input.setAudioSamplingRate(16000)
-            input.setAudioEncodingBitRate(48000)
-            input.setOutputFile(audio.fd)
-            input.setMaxDuration((MaxMillis + 2000).toInt())
-            input.prepare()
+            input.prepare(source, audio.fd)
+            if (Build.VERSION.SDK_INT >= 29 && source == MediaRecorder.AudioSource.VOICE_COMMUNICATION) {
+                try {
+                    if (input.direction(MicrophoneDirection.MIC_DIRECTION_TOWARDS_USER)) {
+                        // Narrow the pickup while allowing some movement of the phone.
+                        input.focus(0.7f)
+                    }
+                } catch (_: RuntimeException) {
+                    // Direction and zoom are optional even on Android 10+.
+                }
+            }
             input.start()
             startedAt = SystemClock.elapsedRealtime()
+            attemptsLeft = 3
+            refreshSuppression()
         } catch (e: Exception) {
             cancel()
-            path.delete()
             throw e
         }
     }
@@ -78,6 +124,7 @@ private class VoiceCapture {
         runCatching { recorder?.release() }
         runCatching { file?.close() }
         recorder = null
+        attemptsLeft = 0
         file = null
         startedAt = 0L
     }
@@ -173,6 +220,7 @@ internal fun AssistantVoiceComposer(
                 break
             }
             delay(200)
+            if (capture.startedAt == start) capture.refreshSuppression()
         }
     }
     val recordingStatus = when {
@@ -187,26 +235,46 @@ internal fun AssistantVoiceComposer(
         busy = model.busy,
         recordingStatus = recordingStatus,
         onVoiceClick = { if (capture.startedAt == 0L) begin() else finish(false) },
-        voiceModifier = Modifier.pointerInput(capture, model.busy) {
-            if (model.busy) return@pointerInput
-            awaitEachGesture {
-                val down = awaitFirstDown()
-                down.consume()
-                if (capture.startedAt != 0L) {
-                    waitForUpOrCancellation()?.let { it.consume(); finish(false) }
-                } else if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                    waitForUpOrCancellation()?.let { it.consume(); begin() }
-                } else {
-                    start()
-                    pressed = capture.startedAt != 0L
-                    val release = waitForUpOrCancellation()
-                    pressed = false
-                    if (release == null) cancel() else {
-                        release.consume()
-                        if (release.uptimeMillis - down.uptimeMillis >= HoldMillis) finish(true)
-                    }
-                }
+        voiceModifier = Modifier.voicePress(
+            busy = model.busy,
+            recording = { capture.startedAt != 0L },
+            hasPermission = { context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED },
+            begin = ::begin,
+            start = ::start,
+            pressed = { pressed = it },
+            finish = ::finish,
+            cancel = ::cancel
+        )
+    )
+}
+
+internal fun Modifier.voicePress(
+    busy: Boolean,
+    recording: () -> Boolean,
+    hasPermission: () -> Boolean,
+    begin: () -> Unit,
+    start: () -> Unit,
+    pressed: (Boolean) -> Unit,
+    finish: (Boolean) -> Unit,
+    cancel: () -> Unit
+): Modifier = pointerInput(busy) {
+    if (busy) return@pointerInput
+    awaitEachGesture {
+        val down = awaitFirstDown()
+        down.consume()
+        if (recording()) {
+            waitForUpOrCancellation()?.let { it.consume(); finish(false) }
+        } else if (!hasPermission()) {
+            waitForUpOrCancellation()?.let { it.consume(); begin() }
+        } else {
+            start()
+            pressed(recording())
+            val release = waitForUpOrCancellation()
+            pressed(false)
+            if (release == null) cancel() else {
+                release.consume()
+                if (release.uptimeMillis - down.uptimeMillis >= HoldMillis) finish(true)
             }
         }
-    )
+    }
 }
