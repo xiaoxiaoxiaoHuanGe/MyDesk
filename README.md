@@ -1,10 +1,10 @@
 <p align="center">
-  <img src="assets/mydesk-logo.png" width="136" alt="MyDesk logo">
+  <img src="assets/mydesk-logo.png" width="104" alt="MyDesk logo">
 </p>
 
 <h1 align="center">MyDesk</h1>
 
-<p align="center">把提醒、邮件和任务状态，放进一个属于自己的工作台。</p>
+<p align="center">自托管的 Android 个人工作台，集中处理提醒、邮件、自动任务和服务器告警。</p>
 
 <p align="center">
   <a href="https://github.com/xiaoxiaoxiaoHuanGe/MyDesk/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/xiaoxiaoxiaoHuanGe/MyDesk?style=flat-square"></a>
@@ -14,116 +14,122 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/xiaoxiaoxiaoHuanGe/MyDesk/releases/latest">下载 Android APP</a> ·
+  <a href="https://github.com/xiaoxiaoxiaoHuanGe/MyDesk/releases/download/v2.1.0/MyDesk-2.1.0-release.apk"><strong>下载 Android 版 v2.1.0</strong></a> ·
   <a href="#快速开始">快速开始</a> ·
-  <a href="docs/DEPLOY.md">部署文档</a> ·
-  <a href="https://github.com/xiaoxiaoxiaoHuanGe/MyDesk/issues">反馈问题</a>
+  <a href="#服务器监控">服务器监控</a> ·
+  <a href="https://github.com/xiaoxiaoxiaoHuanGe/MyDesk/releases/latest">最新发行版</a>
 </p>
 
----
-
-MyDesk 是一个可自行部署的个人工作台，由 **原生 Android APP + Python 后端**组成。手机负责日常查看、操作和本地提醒；后端持续获取外部服务信息，让邮箱和自动任务的同步不依赖手机一直在线。
-
-界面包含四个主要页面：**工作台、提醒、步数、设置**。需要处理的事项集中展示并可点击直接处理，正常状态保持简洁；支持浅色、深色、跟随系统，以及左右滑动切换页面。
-
-App 使用服务器地址、账号和密码登录，会话长期有效。升级和会话失效规则见 [登录与会话说明](docs/QR_LOGIN.md)。
-
-## 可以做什么
-
-| 功能 | 使用方式 |
-| --- | --- |
-| ⏰ 即时提醒 | 日期或倒计时滚轮，完成、取消、稍后提醒；同步到手机后由系统闹钟触发 |
-| 🧩 自动任务 | 多个 GitHub Actions 工作流独立配置，查看运行状态、业务结果与历史，每项单独设置超期规则 |
-| ✉️ 最近邮件 | 多个 Gmail 邮箱，合并显示按时间排序的最近 3 封邮件，支持按邮箱筛选 |
-| 🖥️ 服务器状态 | 多台 1Panel v2 / Beszel 服务器，查看 CPU、内存、磁盘、负载等指标 |
-| 🌐 网络连通性 | 管理和搜索检测节点，查看连通状态、延迟及错误原因 |
-| 👟 步数 | 独立页面，手动提交、自动任务与每轮运行记录；统一保存配置，支持每日安排、异常确认与随时终止 |
-| 💬 每日一言 | 后端每日获取并缓存一言，失败时保留旧内容或使用默认语句 |
-| 🔐 配置备份 | 密码加密导出，导入预览，合并或替换配置，并保留恢复前配置 |
-
-渐进步数和预设的操作说明见 [使用指南](docs/STEP_PLANS.md)。
-
-每个 GitHub 任务、邮箱和服务器使用独立凭据。点击 **立即同步**会统一查询 GitHub、邮件、服务器和网络，不会替你执行签到或提交步数。
+> [!NOTE]
+> MyDesk 需要连接你自己的 Python 后端。首次使用请先[部署服务](docs/DEPLOY.md)，再用 Android 8.0 或更高版本的手机登录。项目不提供公共账号或服务器。
 
 ## 快速开始
 
-### 1. 部署后端
+**升级现有实例**　先备份服务端数据并升级到 [v2.1.0](https://github.com/xiaoxiaoxiaoHuanGe/MyDesk/releases/tag/v2.1.0) 后端。已配置更新渠道的用户可在 **工具 → 右上角设置 → 应用更新 → 检查更新** 中升级，也可以下载同签名的正式 APK 覆盖安装。
 
-Linux 服务器需要 Docker 和 Docker Compose。以下配置让 MyDesk 只监听本机 `127.0.0.1:8787`，供反向代理访问。
+**首次部署**　在安装了 Git、Docker 和 Docker Compose 的 Linux 服务器上运行以下命令。
 
 ```sh
-git clone https://github.com/xiaoxiaoxiaoHuanGe/MyDesk.git
+git clone --branch v2.1.0 https://github.com/xiaoxiaoxiaoHuanGe/MyDesk.git
 cd MyDesk
-mkdir -p data
+mkdir -p data app-updates
 sudo chown 10001:10001 data
 sudo chmod 700 data
 docker compose -f deploy/compose.server.yaml up -d --build
-curl --fail http://127.0.0.1:8787/health
-```
-
-首次启动自动创建账号和随机密码，在服务器本机查看：
-
-```sh
+curl --fail --retry 5 --retry-connrefused http://127.0.0.1:8787/health
 sudo cat data/LOCAL_ACCESS.md
 ```
 
-为后端配置带可信证书的 HTTPS 域名，启用 WebSocket 转发。具体示例见 [部署文档](docs/DEPLOY.md)。
+1. 服务默认只监听 `127.0.0.1:8787`。按照[反向代理示例](docs/DEPLOY.md)配置受信任的 HTTPS 证书、WebSocket 转发和 `X-Forwarded-Proto`。
+2. 安装 [Android 正式版](https://github.com/xiaoxiaoxiaoHuanGe/MyDesk/releases/download/v2.1.0/MyDesk-2.1.0-release.apk)，填写 HTTPS 服务地址，使用上一步生成的账号和随机密码登录。首次登录后修改密码，并按需授予通知和准时提醒权限。
+3. 进入 **工具 → 右上角设置 → 服务接入**，按需添加 Gmail、GitHub 任务和服务器。各项服务均可独立配置，详见[服务接入指南](docs/SERVICES.md)。
 
-### 2. 安装 Android APP
+## 四个页面
 
-从 [Releases](https://github.com/xiaoxiaoxiaoHuanGe/MyDesk/releases/latest) 下载 `MyDesk-1.4.3-release.apk`，安装后填写你的 **HTTPS 服务地址**，使用上一步生成的账号登录。
-
-系统要求 **Android 8.0 或更高版本**。正式版验证系统信任的 HTTPS 证书；首次创建提醒前，按 APP 引导授予通知和准确提醒权限。
-
-> [!NOTE]
-> APP 需要连接你部署的 MyDesk 后端。仓库不提供公共服务器，也不内置任何个人服务地址或接入凭据。
-
-### 3. 接入需要的服务
-
-在 **设置 → 外部服务接入** 中添加：
-
-- **GitHub 任务**：填写仓库所有者、仓库、工作流文件名、分支和该任务独立的 Token。普通状态查询使用 Actions 只读权限。
-- **Gmail 邮件**：填写完整邮箱地址及该账号的应用专用密码。需要代理时，填写后端可访问的 HTTP 代理地址和端口。
-- **服务器监控**：选择 1Panel v2 或 Beszel，填写地址及独立凭据；1Panel 需配置允许后端出口 IP 的白名单。
-
-填写后保存，重新打开该项，点击“检查已保存的连接”。详细说明见 [服务接入](docs/SERVICES.md)。
-
-## 同步与通知
-
-| 数据 | 后台查询周期 |
+| 页面 | 常用操作 |
 | --- | --- |
-| GitHub 自动任务 | 约 10 分钟 |
-| Gmail 邮件 | 约 2 分钟 |
-| 服务器与网络 | 约 1 分钟 |
-| 每日一言 | 按工作台时区每天更新，失败后重试 |
+| 工作台 | 优先处理置顶事项，按时间查看邮件、自动任务和通知，或按类别筛选。点击一言可随机换一句诗词。 |
+| 提醒 | 点右下角「＋」新建定时、倒计时或重复提醒。在列表中完成或延后提醒。 |
+| MyAgent | 用文字或语音查询邮件、任务和服务器状态，创建提醒或安排微信步数计划。 |
+| 工具 | 查看微信步数、自动任务、服务器、网络监控和本机 IP。顶部可切换五套主题或进入设置。 |
 
-实际时间受请求耗时和网络影响；“立即同步”可绕过定时等待。
+**工作台的 IP** 由手机直接检测，优先显示 Google 出口，其次显示国内出口，最后显示国外出口。点地址可查看各条线路的结果，右侧按钮可单独刷新。服务器的 IP 在「工具 → 服务器」中查看。
 
-已同步到手机的提醒由 Android AlarmManager 调度，可显示通知、横幅和锁屏提醒。“最近通知”的新消息同步到手机后也会显示系统通知。1.4.3 增加 **设置 → 后台实时接收 → 桌面与锁屏接收**：用户手动开启后，通过静音常驻通知维持连接，返回桌面后继续接收消息。默认关闭，锁屏网络仍受系统省电策略影响，使用说明见 [后台实时接收](docs/BACKGROUND_RECEIVING.md)。Firebase/FCM 原生推送仍是独立可选机制，公开 APK 不包含个人 Firebase 配置，见 [通知说明](docs/NOTIFICATIONS.md)。
+**桌面小组件** 显示每日一言、出口 IP、待处理和未读数量。长按应用图标可以打开语音输入、新建提醒或进入微信步数。
 
-## 自己掌握数据
+**MyAgent** 在「工具 → 设置 → MyAgent」中配置 API 地址、密钥、模型和可选的服务器代理。语音输入需要支持转写的 API。你可以说「明天早上九点提醒我交电费」，也可以问「哪些服务器离线了？」。替换正在运行的步数计划前会要求确认。[查看步数计划与预设](docs/STEP_PLANS.md)
 
-- 凭据和历史保存在你的后端，API 向客户端返回接入状态时隐藏服务凭据。
-- 登录采用服务端会话、HttpOnly Cookie 和 CSRF 校验；Android 会话使用系统密钥库加密保存。
-- Gmail 只读取标题、发件人、时间和未读状态，不读取正文或标记已读。
-- 配置备份使用 AES-256-GCM 和 PBKDF2；导出的文件包含接入凭据，请保管密码与备份。
-- GitHub 运行查询只读取记录；手动步数提交是独立的主动操作。
-- APP 未启用 Firebase Analytics；接入第三方服务时，请同时了解相应服务的隐私政策。
+## 服务器监控
+
+在 **工具 → 设置 → 服务接入 → 服务器监控 → 添加服务器** 中选择接入方式。填写的 IP 会显示在服务器列表和详情中，便于区分同名主机。
+
+| 监控对象 | 选择 | 工作方式 |
+| --- | --- | --- |
+| 运行 MyDesk 的 Linux 主机 | MyDesk 宿主机 | 后端直接读取本机指标，无需面板凭据 |
+| 其他 Linux 服务器 | MyDesk Agent | 远程主机通过 HTTPS 主动上报，无需开放新的入站端口 |
+| 已有面板或监控服务 | 1Panel v2 或 Beszel | 后端使用该服务的地址和独立凭据查询 |
+
+### 接入远程 Linux 主机
+
+1. 选择 **MyDesk Agent**，填写名称和可选的 IP，启用并保存。
+2. 点击 **生成并复制安装命令**。在支持 systemd、可通过 HTTPS 访问 MyDesk 的目标主机上，以 root 身份执行。命令含一次性安装码，10 分钟内有效，请勿公开分享。
+3. 打开 **工具 → 服务器**，查看 CPU、内存、磁盘及上传和下载速率。点开详情可查看累计流量、负载、运行时间和最近上报时间。
+
+Agent 以独立用户运行，开机自动启动，约每分钟上报一次。完成注册后连续 3 分钟没有收到上报，工作台会提示离线。详情保留最后一次采样，收到新数据后自动恢复在线。
+
+### 网站能打开，为什么 Ping 不通？
+
+有些站点不响应 Ping。进入 **工具 → 设置 → 工作台与监控 → 网络连通性**，编辑对应节点，选择 **HTTPS** 并保存。后端会验证证书并请求该域名的根路径，收到 2xx 或 3xx 响应即视为可达。检测从服务器发起，只反映这条访问路径。
+
+## 同步与数据
+
+| 数据 | 默认行为 |
+| --- | --- |
+| GitHub Actions | 约每 10 分钟查询一次，支持按任务查看历史和业务结果 |
+| Gmail | 约每 2 分钟同步邮件头和未读状态。打开详情或由 MyAgent 按需查询时读取正文，不修改邮箱已读状态 |
+| 服务器与网络 | 约每分钟采集或上报一次，实际间隔受网络和请求耗时影响 |
+| 每日一言 | 按工作台时区每日更新。点击换句失败时保留原句 |
+
+同步到手机的提醒由 Android 系统闹钟调度。需要在后台接收新消息时，可在 **工具 → 设置 → 通知与后台接收** 中启用常驻服务。锁屏接收仍受系统省电策略影响。[后台实时接收](docs/BACKGROUND_RECEIVING.md) · [通知与 FCM](docs/NOTIFICATIONS.md) · [CPE 收件箱](docs/CPE_INBOX.md)
+
+<details>
+<summary>账号、隐私与备份</summary>
+
+- 后端面向个人单账号使用。多人使用建议分别部署。登录会话在 Android 上使用系统密钥库加密保存，详见[会话说明](docs/QR_LOGIN.md)。
+- 邮箱和任务凭据保存在后端。手机直接访问第三方 IP 检测服务。使用 MyAgent 时，所选 API 会收到处理请求所需的对话、录音或相关业务内容。
+- 「备份与恢复」支持加密导出、预览、合并或替换。备份包含所选接入凭据，请妥善保管文件和密码。提醒、历史记录和 Agent 注册凭据需另行处理，迁移前请完整备份服务端数据目录。
+- 公开 APK 不含个人 Firebase 配置，未启用 Firebase Analytics。
+
+</details>
+
+<details>
+<summary>代理、自动任务与应用升级</summary>
+
+- Gmail 可为每个账号指定后端能够访问的 HTTP 代理。MyAgent 可独立配置服务器代理。
+- 普通 GitHub 任务使用 Actions 只读权限即可查询状态。查看签到结果等业务详情需要工作流输出受支持的格式。刷新状态不会触发工作流。
+- 自托管更新渠道使用发行版中的 `MyDesk-2.1.0-app-update.zip`，包含清单、登记文件和签名 APK。按[应用更新说明](docs/APP_UPDATES.md)持久化更新目录并发布清单。
+- 调试版和正式版签名不同，无法直接覆盖安装。切换前请同步并备份，安装后重新登录并检查提醒权限。
+
+</details>
 
 ## 架构与开发
 
 ```mermaid
 %%{init: {'theme': 'base', 'themeVariables': {'primaryColor': '#eef2f6', 'primaryBorderColor': '#526273', 'primaryTextColor': '#18212b', 'lineColor': '#526273'}}}%%
-flowchart LR
-    App[Android · Kotlin / Compose] <-->|HTTPS / WebSocket| API[MyDesk · Python / aiohttp]
-    API --> DB[(SQLite / 私有配置)]
-    API --> GitHub[GitHub Actions]
-    API --> Gmail[Gmail IMAP]
-    API --> Monitor[1Panel v2 / Beszel]
-    App --> Alarm[Android 本地提醒]
+flowchart TD
+    App["Android · Kotlin / Compose"] <-->|HTTPS / WebSocket| API["MyDesk · Python / aiohttp"]
+    App --> Alarm["Android 本地提醒"]
+    Agent["MyDesk Agent"] -->|HTTPS 上报| API
+    API --> DB[(SQLite)]
+    API --> Sources["GitHub Actions / Gmail"]
+    API --> Monitor["宿主机 / 1Panel / Beszel"]
+    API --> Model["可选的模型与转写 API"]
 ```
 
-后端使用 Python 3.12，Android 使用 Kotlin、Jetpack Compose、Room 和 WorkManager。
+<details>
+<summary>本地运行后端与构建 Android 客户端</summary>
+
+使用 Python 3.12，在仓库根目录运行以下命令。
 
 ```sh
 python -m venv .venv
@@ -135,44 +141,14 @@ python -m unittest discover -s tests -v
 python -m mydesk --data .local/standalone --host 127.0.0.1 --port 8787
 ```
 
-Android 构建及正式签名步骤见 [Android 开发说明](android/README.md)。签名私钥、运行数据和本机配置均不纳入仓库。
-
-## 常见问题
-
-<details>
-<summary>代理、工作流、多用户与 APK 升级</summary>
-
-**手机需要一直开代理吗？**  
-不需要。外部服务由后端查询。Gmail 可为每个邮箱设置 HTTP 代理，代理地址指后端能访问的地址。
-
-**任意 GitHub 工作流都能接入吗？**  
-可以用“自定义任务 → 工作流状态”查看执行结果。若需要积分、签到详情等业务信息，需要工作流输出受支持的标准结果。进程执行成功不一定意味着业务成功。
-
-**支持多个用户共享吗？**  
-目前面向个人使用和单账号后端，尚未提供多租户隔离。不同使用者建议独立部署。
-
-**可以从之前的调试 APK 直接升级吗？**  
-调试版和正式版签名不同，Android 无法直接覆盖安装。切换前先同步待处理操作并导出配置备份；首次安装正式版后重新登录、检查权限和提醒。后续正式版使用同一签名，可正常升级。
+Android 客户端使用 Kotlin、Jetpack Compose、Room 和 WorkManager。构建与签名请参阅 [Android 开发说明](android/README.md)。调试版证书和签名私钥不随源码分发。
 
 </details>
 
 ## 参与项目
 
-欢迎通过 [Issues](https://github.com/xiaoxiaoxiaoHuanGe/MyDesk/issues) 反馈问题或提交 Pull Request。提交截图和日志前请隐藏账号、服务地址与凭据。开发约定见 [CONTRIBUTING.md](CONTRIBUTING.md)，安全问题请参阅 [SECURITY.md](SECURITY.md)。
+欢迎通过 [Issues](https://github.com/xiaoxiaoxiaoHuanGe/MyDesk/issues) 反馈问题或提交 Pull Request。提交截图和日志前请隐藏账号、服务地址与凭据。详见 [贡献指南](CONTRIBUTING.md) 和 [安全政策](SECURITY.md)。
 
-MyDesk 源码采用 [MIT License](LICENSE)。第三方依赖遵循各自许可证，见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+项目采用 [MIT 许可证](LICENSE)。第三方依赖遵循各自许可证，详见 [第三方声明](THIRD_PARTY_NOTICES.md)。
 
-## 1.4.3 后台实时接收
-
-最近通知支持系统通知、横幅和锁屏展示；可手动开启后台实时接收，前后台共享连接并自动重连。169 项 Android 测试通过，桌面后台与锁屏提醒已完成真机验收。更新使用原正式签名，可通过现有 APP 更新渠道覆盖升级。见 [1.4.3 版本说明](docs/ANDROID_1_4_3.md)。
-
-## 1.3.0 三项新增功能
-
-随机步数、Android 应用内更新、CPE 文本通知收件箱已接入后端与客户端。使用及本地接续说明：
-
-- [随机步数](docs/STEP_PLANS.md)
-- [APK 更新发布与覆盖验收](docs/APP_UPDATES.md)
-- [CPE 接入与收件箱](docs/CPE_INBOX.md)
-- [云端交付与验证记录](docs/CLOUD_FEATURE_DELIVERY.md)
-
-更新 APK 目录需要独立持久挂载。先部署兼容后端，再用原有正式签名构建客户端；不要使用云端 debug 签名替换手机既有签名。生产部署和真机安装由维护者在本地完成。
+[历史发行版](https://github.com/xiaoxiaoxiaoHuanGe/MyDesk/releases) · [1.4.3 后台实时接收](docs/ANDROID_1_4_3.md) · [早期功能交付记录](docs/CLOUD_FEATURE_DELIVERY.md) · [返回顶部](#mydesk)
