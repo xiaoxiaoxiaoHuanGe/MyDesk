@@ -30,6 +30,9 @@ class ReleaseTests(unittest.TestCase):
             with zipfile.ZipFile(archive) as package:
                 names=set(package.namelist())
                 self.assertIn('mydesk/mydesk/app.py',names)
+                self.assertIn('mydesk/mydesk/agent_install.sh',names)
+                rules=package.read('mydesk/.dockerignore').decode('utf-8').splitlines()
+                self.assertIn('!mydesk/agent_install.sh',rules)
                 self.assertFalse(any(name.startswith('mydesk/frontend/') for name in names))
                 self.assertIn('mydesk/deploy/Dockerfile',names)
                 self.assertFalse(any('/custom_components/' in name or '/homeassistant/' in name for name in names))
