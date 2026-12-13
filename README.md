@@ -1,3 +1,4 @@
+<a name="readme-top"></a>
 <p align="center">
   <img src="assets/mydesk-logo.png" width="104" alt="MyDesk logo">
 </p>
@@ -15,13 +16,15 @@
 
 <p align="center">
   <a href="https://github.com/xiaoxiaoxiaoHuanGe/MyDesk/releases/download/v2.1.0/MyDesk-2.1.0-release.apk"><strong>下载 Android 版 v2.1.0</strong></a> ·
-  <a href="#快速开始">快速开始</a> ·
-  <a href="#服务器监控">服务器监控</a> ·
+  <a href="#quick-start">快速开始</a> ·
+  <a href="#server-monitoring">服务器监控</a> ·
   <a href="https://github.com/xiaoxiaoxiaoHuanGe/MyDesk/releases/latest">最新发行版</a>
 </p>
 
 > [!NOTE]
 > MyDesk 需要连接你自己的 Python 后端。首次使用请先[部署服务](docs/DEPLOY.md)，再用 Android 8.0 或更高版本的手机登录。项目不提供公共账号或服务器。
+
+<a name="quick-start"></a>
 
 ## 快速开始
 
@@ -58,6 +61,8 @@ sudo cat data/LOCAL_ACCESS.md
 **桌面小组件** 显示每日一言、出口 IP、待处理和未读数量。长按应用图标可以打开语音输入、新建提醒或进入微信步数。
 
 **MyAgent** 在「工具 → 设置 → MyAgent」中配置 API 地址、密钥、模型和可选的服务器代理。语音输入需要支持转写的 API。你可以说「明天早上九点提醒我交电费」，也可以问「哪些服务器离线了？」。替换正在运行的步数计划前会要求确认。[查看步数计划与预设](docs/STEP_PLANS.md)
+
+<a name="server-monitoring"></a>
 
 ## 服务器监控
 
@@ -151,4 +156,4 @@ Android 客户端使用 Kotlin、Jetpack Compose、Room 和 WorkManager。构建
 
 项目采用 [MIT 许可证](LICENSE)。第三方依赖遵循各自许可证，详见 [第三方声明](THIRD_PARTY_NOTICES.md)。
 
-[历史发行版](https://github.com/xiaoxiaoxiaoHuanGe/MyDesk/releases) · [1.4.3 后台实时接收](docs/ANDROID_1_4_3.md) · [早期功能交付记录](docs/CLOUD_FEATURE_DELIVERY.md) · [返回顶部](#mydesk)
+[历史发行版](https://github.com/xiaoxiaoxiaoHuanGe/MyDesk/releases) · [1.4.3 后台实时接收](docs/ANDROID_1_4_3.md) · [早期功能交付记录](docs/CLOUD_FEATURE_DELIVERY.md) · [返回顶部](#readme-top)
