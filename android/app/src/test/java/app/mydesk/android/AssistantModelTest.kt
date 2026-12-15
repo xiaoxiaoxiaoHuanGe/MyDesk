@@ -1,0 +1,144 @@
+package app.mydesk.android
+
+import java.io.IOException
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.*
+import kotlinx.coroutines.test.*
+import kotlinx.serialization.json.*
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class AssistantModelTest {
+    private val requests = mutableListOf<JsonObject>()
+    private var response = CompletableDeferred<JsonObject>()
+    private lateinit var model: AssistantModel
+
+    @Before fun setUp() {
+        Dispatchers.setMain(UnconfinedTestDispatcher())
+        model = AssistantModel { action, body ->
+            assertEquals("chat", action)
+            requests += body
+            response.await()
+        }
+    }
+
+    @After fun tearDown() {
+        response.cancel()
+        Dispatchers.resetMain()
+    }
+
+    @Test fun sendShowsOneBubbleAndClearsDraftBeforeReply() {
+        model.draft = "  查询签到  "
+        model.send("")
+        model.send("")
+        assertTrue(model.busy)
+        assertEquals("", model.draft)
+        assertEquals(listOf(AssistantLine(true, "查询签到")), model.lines)
+        assertEquals(1, requests.size)
+
+        response.complete(buildJsonObject { put("session_id", "s1"); put("reply", "已签到") })
+        assertFalse(model.busy)
+        assertEquals(listOf(AssistantLine(true, "查询签到"), AssistantLine(false, "已签到")), model.lines)
+        assertNull(model.retry)
+    }
+
+    @Test fun failedSendRestoresTextAndRetryKeepsRequestWithoutDuplicatingBubble() {
+        model.draft = "查询出口 IP"
+        model.send("东京")
+        response.completeExceptionally(IOException())
+        assertFalse(model.busy)
+        assertTrue(model.error.isNotBlank())
+        assertEquals("查询出口 IP", model.draft)
+        assertTrue(model.lines.isEmpty())
+        val first = requests.single()
+        assertSame(first, model.retry)
+
+        response = CompletableDeferred()
+        model.resend(first)
+        model.resend(first)
+        assertEquals(2, requests.size)
+        assertSame(first, requests.last())
+        assertEquals("", model.draft)
+        assertEquals(listOf(AssistantLine(true, "查询出口 IP")), model.lines)
+        response.complete(buildJsonObject { put("session_id", "s1"); put("reply", "东京") })
+        assertEquals(2, model.lines.size)
+        assertEquals("", model.error)
+    }
+
+    @Test fun editingFailedMessageSendsNewRequestAndIgnoresStaleRetry() {
+        model.draft = "查询签到"
+        model.send("")
+        response.completeExceptionally(IOException())
+        val first = requests.single()
+        model.draft = "查询邮件"
+        response = CompletableDeferred()
+        model.resend(first)
+        model.send("")
+        assertEquals(2, requests.size)
+        assertNotEquals(first.text("request_id"), requests.last().text("request_id"))
+        assertEquals(listOf(AssistantLine(true, "查询邮件")), model.lines)
+    }
+
+    @Test fun invalidReplyRestoresHistoryAndKeepsUnrelatedDraftWhenConfirmingPlan() {
+        model = AssistantModel { action, body ->
+            if (action == "history") buildJsonObject {
+                put("session_id", "s1")
+                putJsonArray("messages") {
+                    addJsonObject {
+                        put("role", "assistant")
+                        put("text", "要替换计划吗？")
+                        put("confirm_id", "p1")
+                    }
+                }
+            } else {
+                requests += body
+                response.await()
+            }
+        }
+        model.open("s1")
+        val history = listOf(AssistantLine(false, "要替换计划吗？", "p1"))
+        assertEquals(history, model.lines)
+        model.draft = "另一条未发出的消息"
+        model.decide("p1", true)
+        assertEquals(history + AssistantLine(true, "替换为新计划"), model.lines)
+        assertEquals("另一条未发出的消息", model.draft)
+        response.complete(buildJsonObject {})
+        assertEquals(history, model.lines)
+        assertSame(requests.single(), model.retry)
+        assertEquals("另一条未发出的消息", model.draft)
+        model.clear()
+        assertNull(model.retry)
+        assertTrue(model.lines.isEmpty())
+    }
+
+    @Test fun tapAppendsTranscriptionAndHoldSendsOnceBeforeReply() = runBlocking {
+        val sent = CompletableDeferred<Unit>()
+        model = AssistantModel { action, body ->
+            if (action == "transcribe") buildJsonObject { put("text", " 查询签到 ") }
+            else {
+                requests += body
+                sent.complete(Unit)
+                response.await()
+            }
+        }
+        model.draft = "请"
+        model.transcribe(byteArrayOf(1), sendNow = false, ip = "")
+        withTimeout(5000) { model.viewModelScope.coroutineContext.job.children.toList().joinAll() }
+        assertEquals("请 查询签到", model.draft)
+        assertTrue(model.lines.isEmpty())
+        assertTrue(requests.isEmpty())
+
+        model.draft = ""
+        model.transcribe(byteArrayOf(1), sendNow = true, ip = "")
+        withTimeout(5000) { sent.await() }
+        assertEquals("查询签到", requests.single().text("text"))
+        assertEquals("", model.draft)
+        assertEquals(listOf(AssistantLine(true, "查询签到")), model.lines)
+        response.complete(buildJsonObject { put("session_id", "s1"); put("reply", "已签到") })
+        withTimeout(5000) { model.viewModelScope.coroutineContext.job.children.toList().joinAll() }
+        assertEquals(2, model.lines.size)
+    }
+}

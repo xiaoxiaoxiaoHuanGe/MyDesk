@@ -1,6 +1,70 @@
-"""Build a minimal read-only model context for a single requested MyDesk source."""
+"""Read-only MyDesk answers and minimal, single-source model contexts."""
 import asyncio
 import re
+
+from .domain import ACTIVE, instant
+from .reminder_repeat import next_time
+
+
+# Match the entire question so actions, filters and unrelated sources stay with the router.
+_ITEM = r'(?:事情|事儿?|事项|待办(?:事项|清单)?|提醒(?:事项)?|安排|行程|日程|任务|计划)'
+_WHAT = r'(?:些什么|什么|哪些|啥|哪几件)'
+_DO = r'(?:需要|应该|该|要|得)?(?:做|办|处理|完成|干)'
+_TODAY = re.compile(
+    r'(?:请问|麻烦|请)?(?:帮我|给我)?(?:看看|看一下|看下|查一下|查下|查看|查询|列出|告诉我)?'
+    r'(?:我的?)?(?:今天|今日|今儿个?)(?:我的?|的)?(?:还|都)?'
+    rf'(?:{_DO}{_WHAT}{_ITEM}?|(?:要|该|需要)?干嘛'
+    rf'|(?:有没有|有|要)?{_WHAT}{_ITEM}?(?:需要我|要我|我|还?没有?)?{_DO}的?{_ITEM}?'
+    rf'|有(?:没有)?(?:{_WHAT})?{_ITEM}'
+    rf'|(?:{_DO}的)?{_ITEM}(?:有{_WHAT}|是什么)?'
+    r')(?:吗|呢|啊|呀|吧|么)?'
+)
+
+
+def is_today_agenda(text):
+    return _TODAY.fullmatch(re.sub(r'[\s，,。！？!?.]+', '', text)) is not None
+
+
+def _occurrences(reminders, local):
+    for row in reminders:
+        if row['status'] not in ACTIVE:
+            continue
+        due = instant(row['remind_at'])
+        repeat = row.get('repeat')
+        if repeat:
+            # A previous occurrence stays in the snapshot until the next alarm
+            # fires. A snooze can bring both into today, but cannot outlive it.
+            scheduled = instant(row.get('scheduled_at') or due)
+            if scheduled.astimezone(local.tzinfo).date() < local.date():
+                following = next_time(repeat, scheduled)
+                yield following, row, False
+                if due >= following:
+                    continue
+        yield due, row, row['status'] == 'snoozed'
+
+
+def today_agenda(reminders, local):
+    now = instant(local)
+    items = []
+    for due, row, snoozed in _occurrences(reminders, local):
+        when = due.astimezone(local.tzinfo)
+        if when.date() != local.date():
+            continue
+        notes = []
+        if row.get('repeat'):
+            notes.append('重复')
+        if snoozed:
+            notes.append('已延后')
+        if due <= now:
+            notes.append('已到时间，未完成')
+        suffix = '（' + '，'.join(notes) + '）' if notes else ''
+        title = ' '.join(row['title'].splitlines())
+        items.append((due, f'{when:%H:%M}  {title}{suffix}'))
+    if not items:
+        return '今天没有待办提醒。'
+    lines = [f'今天有 {len(items)} 条待办提醒。']
+    lines.extend(line for _, line in sorted(items))
+    return '\n'.join(lines)
 
 
 def _only(item, *fields):
