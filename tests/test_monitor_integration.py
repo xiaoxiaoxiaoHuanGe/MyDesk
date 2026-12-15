@@ -65,7 +65,12 @@ class MonitoringTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(token,str(current))
             self.assertNotIn(code,str(current))
             self.assertTrue((await rt.command('service/check',{'kind':'servers','id':'la'}))['connected'])
-            later=await rt.snapshot(self.now+timedelta(seconds=184))
+            # Login and provisioning may take several seconds. Liveness starts
+            # at the server's receipt, not at the beginning of the test.
+            received=datetime.fromisoformat((await report.json())['received_at'])
+            before=await rt.snapshot(received+timedelta(seconds=179))
+            self.assertFalse(any(r['id']=='la' for r in before['attention']))
+            later=await rt.snapshot(received+timedelta(seconds=180))
             self.assertEqual([r['id'] for r in later['attention'] if r['kind']=='server'],['la'])
             self.assertEqual(later['feeds']['servers']['data']['items'][1]['cpu'],3.1)
             body['timestamp']+=1

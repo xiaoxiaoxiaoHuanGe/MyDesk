@@ -30,7 +30,26 @@ internal data class AssistantLine(
     val steps: Boolean = false
 )
 
-internal class AssistantModel(private val graph: AppGraph, private val session: MyDeskApi) : ViewModel() {
+private fun AppGraph.refreshAfterAssistantChange(session: MyDeskApi) {
+    // Keep a successful receipt even if the subsequent dashboard refresh is offline.
+    scope.launch {
+        if (assistantSession() === session) {
+            try {
+                if (!sync()) requestSync()
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                if (assistantSession() === session) requestSync()
+            }
+        }
+    }
+}
+
+internal class AssistantModel(
+    private val active: () -> Boolean = { true },
+    private val refresh: () -> Unit = {},
+    private val call: suspend (String, JsonObject) -> JsonObject
+) : ViewModel() {
     var lines by mutableStateOf(emptyList<AssistantLine>())
         private set
     var sessions by mutableStateOf(emptyList<JsonObject>())
@@ -41,13 +60,17 @@ internal class AssistantModel(private val graph: AppGraph, private val session: 
     var progress by mutableStateOf("")
         private set
     var error by mutableStateOf("")
-    var retry by mutableStateOf<JsonObject?>(null)
-        private set
+    private var failedRequest by mutableStateOf<JsonObject?>(null)
+    val retry get() = failedRequest?.takeIf { "text" !in it || it.text("text") == draft.trim() }
     private var sessionId = ""
     private var job: Job? = null
     val busy get() = progress.isNotEmpty()
 
-    init {
+    constructor(graph: AppGraph, session: MyDeskApi) : this(
+        active = { graph.assistantSession() === session },
+        refresh = { graph.refreshAfterAssistantChange(session) },
+        call = { action, body -> graph.assistantCall(session, action, body) }
+    ) {
         viewModelScope.launch {
             graph.state.first { !it.authenticated || graph.assistantSession() !== session }
             job?.cancel()
@@ -57,7 +80,7 @@ internal class AssistantModel(private val graph: AppGraph, private val session: 
     }
 
     private fun run(label: String, block: suspend () -> Unit) {
-        if (busy || graph.assistantSession() !== session) return
+        if (busy || !active()) return
         progress = label
         error = ""
         job = viewModelScope.launch {
@@ -79,7 +102,7 @@ internal class AssistantModel(private val graph: AppGraph, private val session: 
         lines = emptyList()
         draft = ""
         error = ""
-        retry = null
+        failedRequest = null
     }
 
     fun toggleHistory() {
@@ -90,12 +113,12 @@ internal class AssistantModel(private val graph: AppGraph, private val session: 
         }
         history = true
         run("正在加载历史记录") {
-            sessions = graph.assistantCall(session, "history").rows("sessions")
+            sessions = call("history", buildJsonObject {}).rows("sessions")
         }
     }
 
     fun open(id: String) = run("正在打开对话") {
-        val data = graph.assistantCall(session, "history", buildJsonObject { put("session_id", id) })
+        val data = call("history", buildJsonObject { put("session_id", id) })
         check(data.text("session_id", "") == id)
         clear()
         sessionId = id
@@ -126,37 +149,35 @@ internal class AssistantModel(private val graph: AppGraph, private val session: 
     }
 
     private suspend fun submit(request: JsonObject) {
-        // The original UUID also covers ambiguous results such as losing the connection after acceptance.
         val question = request.text("text", if (request.text("replace") == "true") "替换为新计划" else "保留原计划")
-        retry = request
-        val response = graph.assistantCall(session, "chat", request)
-        val answer = response.text("reply", "")
-        val id = response.text("session_id", "")
-        check(id.isNotEmpty() && answer.isNotBlank())
-        sessionId = id
-        lines = lines + AssistantLine(true, question) + AssistantLine(false, answer,
-            response.text("confirm_id", ""), response.text("steps") == "true")
-        retry = null
-        if (draft.trim() == question) draft = ""
-        if (response.text("changed") == "true") {
-            // Keep a successful receipt even if the subsequent dashboard refresh is offline.
-            graph.scope.launch {
-                if (graph.assistantSession() === session) {
-                    try {
-                        if (!graph.sync()) graph.requestSync()
-                    } catch (cancel: CancellationException) {
-                        throw cancel
-                    } catch (_: Exception) {
-                        if (graph.assistantSession() === session) graph.requestSync()
-                    }
-                }
+        val previous = lines
+        val sentDraft = draft.takeIf { "text" in request }
+        failedRequest = null
+        if (sentDraft != null) draft = ""
+        lines = previous + AssistantLine(true, question)
+
+        val response = try {
+            call("chat", request).also {
+                check(it.text("session_id", "").isNotEmpty() && it.text("reply", "").isNotBlank())
             }
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (e: Exception) {
+            // The server may have accepted the request. Retry the same UUID until the user edits it.
+            lines = previous
+            if (sentDraft != null && draft.isEmpty()) draft = sentDraft
+            failedRequest = request
+            throw e
         }
+        sessionId = response.text("session_id")
+        lines = lines + AssistantLine(false, response.text("reply"),
+            response.text("confirm_id", ""), response.text("steps") == "true")
+        if (response.text("changed") == "true") refresh()
     }
 
     fun transcribe(recording: ByteArray, sendNow: Boolean, ip: String) = run("正在转写语音") {
         val encoded = withContext(Dispatchers.Default) { Base64.getEncoder().encodeToString(recording) }
-        val data = graph.assistantCall(session, "transcribe", buildJsonObject { put("audio", encoded) })
+        val data = call("transcribe", buildJsonObject { put("audio", encoded) })
         val words = data.text("text", "").trim()
         require(words.isNotEmpty()) { "没有识别出内容，请重试" }
         if (sendNow) {

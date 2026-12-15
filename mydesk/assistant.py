@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 from .assistant_api import api, complete, configured, transcribe
 from .assistant_steps import clarify_steps, step_fields
 from .assistant_store import AssistantStore, encode
-from .assistant_read import read_source
+from .assistant_read import is_today_agenda, read_source, today_agenda
 from .assistant_reminders import reminder_command
 from .domain import instant, stamp, text_field
 from .runtime import now_utc
@@ -22,6 +22,7 @@ ROUTER = """你是 MyDesk 的指令解析器，只能处理 MyDesk 业务。只�
 无关话题、歧义、缺少关键条件或多个不同操作时返回 {"action":"ask","reply":"简短追问或说明支持范围"}。
 禁止声称已执行，禁止编造时间和业务数据。不要把“查看、查询、如何、是否、取消操作”当作新建。
 查询、总结、检查用 {"action":"read","source":"mail|inbox|tasks|servers|network|ip|reminders|steps|overview"}。
+个人待办、日程、要做的事查 reminders。仅明确询问自动任务、签到或工作流记录时查 tasks。
 用户要求新建提醒时 {"action":"reminder_create","title":"事项","time":"YYYY-MM-DDTHH:MM"}，
 一次性时间可用“30分钟后”等。重复时间填 HH:MM，按周增加 days:[1,2,..] (周一为1)，
 每天设为1至7，每月增加 day_of_month:1至31。若只指定重复日期但未指定时刻，请追问时刻。
@@ -133,6 +134,13 @@ class Assistant:
     async def _execute(self,turn,phone_ip):
         text=turn['text'].strip()
         context=turn['context']
+        zone = self.runtime.config.get('timezone','Asia/Shanghai')
+        local = now_utc().astimezone(ZoneInfo(zone))
+        if is_today_agenda(text):
+            context.pop('clarification',None)
+            context['source']='reminders'
+            snapshot = await self.runtime.snapshot(instant(local))
+            return _reply(today_agenda(snapshot['reminders'],local))
         # A data source never enters the mutating router. Local quantity extraction
         # also prevents a model from silently guessing a missing starting value.
         step_topic = 'steps_pending' in context or re.search(r'步数|[0-9零一二三四五六七八九十百千万两]\s*步',text)
@@ -142,8 +150,6 @@ class Assistant:
                 re.search(r'到|至|加|设置|步数|提交|安排',text)):
             return await self._steps(turn)
         config = configured(await asyncio.to_thread(self.store.settings,turn['user'],secret=True),{})
-        zone = self.runtime.config.get('timezone','Asia/Shanghai')
-        local = now_utc().astimezone(ZoneInfo(zone))
         route = await self._route(config,turn,local)
         action = route.get('action')
         if route.get('preference') in ('brief','detailed') and re.search('以后|下次|习惯|记住|偏好',text):

@@ -6,6 +6,7 @@ import ipaddress
 import json
 import re
 import socket
+import unicodedata
 from urllib.parse import urlsplit
 
 import aiohttp
@@ -105,6 +106,47 @@ async def complete(config, instruction, prompt):
         raise ValueError('模型响应格式不兼容，请检查所选模型') from None
 
 
+# Audio is automatically sent on a long press. Reject an unsupported utterance
+# as a whole: removing words could turn a negation into a valid command.
+def _check_transcript(result):
+    text = result.get('text')
+    if not isinstance(text,str) or not text.strip() or len(text)>2000:
+        raise ValueError('未识别到有效指令，请重试')
+    text = text.strip()
+    languages = result.get('languages')
+    if isinstance(languages, list):
+        for language in languages:
+            code = language.get('code') if isinstance(language,dict) else language
+            if isinstance(code,str) and code.lower().split('-')[0] not in ('zh','cmn','en','und',''):
+                raise ValueError('请用中文说话，可以夹杂英文。此次语音未发送。')
+    meaningful = False
+    for char in unicodedata.normalize('NFKC',text):
+        if char.isalpha():
+            if not unicodedata.name(char,'').startswith(('CJK UNIFIED IDEOGRAPH','CJK COMPATIBILITY IDEOGRAPH','LATIN ')):
+                raise ValueError('请用中文说话，可以夹杂英文。此次语音未发送。')
+            meaningful = True
+        elif char.isdecimal():
+            meaningful = True
+    if not meaningful:
+        raise ValueError('未识别到有效指令，请重试')
+    return {'text':text}
+
+
+def _voice_form(config, audio):
+    form = aiohttp.FormData()
+    if config['base_url'].rstrip('/') == DEFAULTS['base_url']:
+        form.add_field('model','gpt-transcribe')
+        for language in ('zh','en'):
+            form.add_field('languages[]',language)
+    else:
+        # Keep compatibility with gateways that only accept the single language field.
+        form.add_field('model','gpt-4o-mini-transcribe')
+        form.add_field('language','zh')
+    form.add_field('prompt','以普通话为主，夹杂少量英文。中文用简体中文，英文名称、缩写和数字按原话保留。只转写实际说出的内容。')
+    form.add_field('file',audio,filename='voice.m4a',content_type='audio/mp4')
+    return form
+
+
 async def transcribe(config, value):
     if not isinstance(value,str) or len(value)>880000:
         raise ValueError('录音过大，请缩短录音')
@@ -114,11 +156,5 @@ async def transcribe(config, value):
         raise ValueError('录音数据无效') from None
     if len(audio)>640*1024 or audio[4:8]!=b'ftyp':
         raise ValueError('请发送有效的 M4A 录音')
-    form = aiohttp.FormData()
-    form.add_field('model','gpt-4o-mini-transcribe')
-    form.add_field('file',audio,filename='voice.m4a',content_type='audio/mp4')
-    result = await api(config,'audio/transcriptions',form=form)
-    text=result.get('text')
-    if not isinstance(text,str) or not text.strip() or len(text)>2000:
-        raise ValueError('未识别到有效指令，请重试')
-    return {'text':text.strip()}
+    result = await api(config, 'audio/transcriptions', form=_voice_form(config,audio))
+    return _check_transcript(result)

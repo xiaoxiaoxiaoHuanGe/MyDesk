@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/xiaoxiaoxiaoHuanGe/MyDesk/releases/download/v2.1.1/MyDesk-2.1.1-release.apk"><strong>下载 Android 版 v2.1.1</strong></a> ·
+  <a href="https://github.com/xiaoxiaoxiaoHuanGe/MyDesk/releases/download/v2.1.2/MyDesk-2.1.2-release.apk"><strong>下载 Android 版 v2.1.2</strong></a> ·
   <a href="#quick-start">快速开始</a> ·
   <a href="#server-monitoring">服务器监控</a> ·
   <a href="https://github.com/xiaoxiaoxiaoHuanGe/MyDesk/releases/latest">最新发行版</a>
@@ -28,12 +28,12 @@
 
 ## 快速开始
 
-**升级现有实例**　从 v2.1.0 升级到 v2.1.1 只需更新 Android 客户端。已配置更新渠道的用户可在 **工具 → 右上角设置 → 应用更新 → 检查更新** 中升级，也可以下载同签名的正式 APK 覆盖安装。
+**升级现有实例**　请先备份数据并升级至 v2.1.2 后端，再更新 Android 客户端。已配置更新渠道的用户可在 **工具 → 右上角设置 → 应用更新 → 检查更新** 中升级，也可以下载同签名的正式 APK 覆盖安装。
 
 **首次部署**　在安装了 Git、Docker 和 Docker Compose 的 Linux 服务器上运行以下命令。
 
 ```sh
-git clone --branch v2.1.1 https://github.com/xiaoxiaoxiaoHuanGe/MyDesk.git
+git clone --branch v2.1.2 https://github.com/xiaoxiaoxiaoHuanGe/MyDesk.git
 cd MyDesk
 mkdir -p data app-updates
 sudo chown 10001:10001 data
@@ -44,7 +44,7 @@ sudo cat data/LOCAL_ACCESS.md
 ```
 
 1. 服务默认只监听 `127.0.0.1:8787`。按照[反向代理示例](docs/DEPLOY.md)配置受信任的 HTTPS 证书、WebSocket 转发和 `X-Forwarded-Proto`。
-2. 安装 [Android 正式版](https://github.com/xiaoxiaoxiaoHuanGe/MyDesk/releases/download/v2.1.1/MyDesk-2.1.1-release.apk)，填写 HTTPS 服务地址，使用上一步生成的账号和随机密码登录。首次登录后修改密码，并按需授予通知和准时提醒权限。
+2. 安装 [Android 正式版](https://github.com/xiaoxiaoxiaoHuanGe/MyDesk/releases/download/v2.1.2/MyDesk-2.1.2-release.apk)，填写 HTTPS 服务地址，使用上一步生成的账号和随机密码登录。首次登录后修改密码，并按需授予通知和准时提醒权限。
 3. 进入 **工具 → 右上角设置 → 服务接入**，按需添加 Gmail、GitHub 任务和服务器。各项服务均可独立配置，详见[服务接入指南](docs/SERVICES.md)。
 
 ## 四个页面
@@ -60,9 +60,21 @@ sudo cat data/LOCAL_ACCESS.md
 
 **桌面小组件** 显示每日一言、出口 IP、待处理和未读数量。长按应用图标可以打开语音输入、新建提醒或进入微信步数。
 
-## MyAgent 语音输入
+## MyAgent 对话
+
+| 你问 | MyAgent 会查什么 |
+| --- | --- |
+| 我今天要做什么？ | 按工作台时区列出今天尚未完成的提醒，按时间排序，标出已到时间的事项 |
+| 今天有什么提醒？ | 同一份清单，包括今天到期的重复和延后提醒 |
+| 今天的自动签到任务怎么样了？ | 自动任务的运行记录 |
+
+点发送后，你的消息会立即出现在对话中，输入框随即清空。发送失败时原文会回到输入框。直接点「重试」沿用同一次请求，修改内容后再发送则视为新指令。
+
+### 语音输入
 
 在 **工具 → 设置 → MyAgent** 中配置 API 地址、密钥、模型和可选的服务器代理。语音输入需要麦克风权限和支持转写的 API。
+
+默认按简体中文转写，保留夹杂的英文名称、缩写和数字。例如「帮我看一下 GitHub 的任务，还有 VPS 的 IP」。系统检测到其他语言时会提示重说，避免截取部分文字当作指令。
 
 - **长按说话，松开发送**。说完就松手，MyAgent 会将转写结果作为指令发送。
 - **轻点录音，再点一次转文字**。文字会留在输入框里，可以先核对时间、步数等数字，修改后再发送。
@@ -72,7 +84,7 @@ sudo cat data/LOCAL_ACCESS.md
 > [!TIP]
 > 人多时，尽量把手机屏幕朝向自己，靠近手机说话。降噪效果取决于设备，无法保证滤掉旁人的声音。需要核对内容时建议使用轻点录音。
 
-你可以说「明天早上九点提醒我交电费」，也可以问「哪些服务器离线了？」。替换正在运行的步数计划前会要求确认。[查看步数计划与预设](docs/STEP_PLANS.md)
+你可以说「明天早上九点提醒我交电费」，也可以问「哪些服务器离线了？」替换正在运行的步数计划前会要求确认。[查看步数计划与预设](docs/STEP_PLANS.md)
 
 <a name="server-monitoring"></a>
 
@@ -124,7 +136,7 @@ Agent 以独立用户运行，开机自动启动，约每分钟上报一次。�
 
 - Gmail 可为每个账号指定后端能够访问的 HTTP 代理。MyAgent 可独立配置服务器代理。
 - 普通 GitHub 任务使用 Actions 只读权限即可查询状态。查看签到结果等业务详情需要工作流输出受支持的格式。刷新状态不会触发工作流。
-- 自托管更新渠道使用发行版中的 `MyDesk-2.1.1-app-update.zip`，包含清单、登记文件和签名 APK。按[应用更新说明](docs/APP_UPDATES.md)持久化更新目录并发布清单。
+- 自托管更新渠道使用发行版中的 `MyDesk-2.1.2-app-update.zip`，包含清单、登记文件和签名 APK。按[应用更新说明](docs/APP_UPDATES.md)持久化更新目录并发布清单。
 - 调试版和正式版签名不同，无法直接覆盖安装。切换前请同步并备份，安装后重新登录并检查提醒权限。
 
 </details>
