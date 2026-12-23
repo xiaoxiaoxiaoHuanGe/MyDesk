@@ -112,11 +112,10 @@ internal fun EnginePanel(
                     options.forEach { item ->
                         val id=item.text("id")
                         val ready=item.text("configured")=="true"
-                        FilterChip(selected==id,{
+                        DeskThemeChip(if(id=="deepseek")"DeepSeek" else "OpenAI",selected==id,{
                             if(!ready && id=="deepseek") {edit=true;saved=false}
                             else if(ready && selected!=id) choose(id)
-                        },enabled=!busy && (id=="deepseek" || ready),modifier=Modifier.weight(1f),
-                        label={Text(if(id=="deepseek")"DeepSeek" else "OpenAI")})
+                        },modifier=Modifier.weight(1f),enabled=!busy && (id=="deepseek" || ready))
                     }
                 }
                 ModelCostPanel(data,busy,request)
@@ -156,6 +155,8 @@ internal fun DshRunControls(data:JsonObject,busy:Boolean,action:(String,Boolean,
     if (awaiting && review) {
         AlertDialog(
             onDismissRequest={review=false},
+            shape=deskPanelShape(),containerColor=deskPanelColor(),
+            titleContentColor=MaterialTheme.colorScheme.onSurface,textContentColor=MaterialTheme.colorScheme.onSurfaceVariant,
             title={Text(if(nativeRequest) "允许本次 DSH 操作？" else "核对本次操作")},
             text={
                 Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -172,10 +173,10 @@ internal fun DshRunControls(data:JsonObject,busy:Boolean,action:(String,Boolean,
     val trace=(data["trace"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.content }
     var details by remember(data.text("request_id")) { mutableStateOf(false) }
     if(trace.isNotEmpty()) {
-        TextButton({details=true},contentPadding=PaddingValues(horizontal=4.dp)) {
-            Text("已完成 "+trace.size+" 步 · "+trace.last().substringBefore(" · ")+"  ›",maxLines=1,overflow=TextOverflow.Ellipsis)
-        }
-        if(details) AlertDialog(onDismissRequest={details=false}, title={Text("任务记录")},
+        DeskThemeChip("已完成 "+trace.size+" 步 · "+trace.last().substringBefore(" · ")+"  ›",false,{details=true},
+            modifier=Modifier.fillMaxWidth())
+        if(details) AlertDialog(onDismissRequest={details=false},shape=deskPanelShape(),containerColor=deskPanelColor(),
+            titleContentColor=MaterialTheme.colorScheme.onSurface,textContentColor=MaterialTheme.colorScheme.onSurfaceVariant,title={Text("任务记录")},
             text={ Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
                 trace.forEachIndexed { i,line -> Text((i+1).toString()+"  "+line,style=MaterialTheme.typography.bodyMedium) }
             } },confirmButton={TextButton({details=false}){Text("返回")}})
@@ -188,11 +189,12 @@ internal fun DshRunControls(data:JsonObject,busy:Boolean,action:(String,Boolean,
             CircularProgressIndicator(Modifier.size(16.dp),strokeWidth=2.dp)
             Text(data.text("progress","正在执行"),Modifier.weight(1f),style=MaterialTheme.typography.bodySmall,
                 maxLines=2,overflow=TextOverflow.Ellipsis)
-            TextButton({writing=true},enabled=!busy && data.text("state")=="running"){Text("补充")}
-            TextButton({action("interrupt",false,"")},enabled=!busy){Text("停止")}
+            DeskOutlinedButton({writing=true},enabled=!busy && data.text("state")=="running"){Text("补充")}
+            DeskOutlinedButton({action("interrupt",false,"")},enabled=!busy){Text("停止")}
         }
     }
-    if(writing && !awaiting) AlertDialog(onDismissRequest={writing=false},title={Text("补充要求")},
+    if(writing && !awaiting) AlertDialog(onDismissRequest={writing=false},shape=deskPanelShape(),containerColor=deskPanelColor(),
+        titleContentColor=MaterialTheme.colorScheme.onSurface,textContentColor=MaterialTheme.colorScheme.onSurfaceVariant,title={Text("补充要求")},
         text={DeskTextField(addition,{if(it.length<=600)addition=it},Modifier.fillMaxWidth(),minLines=2,maxLines=6)},
         dismissButton={TextButton({writing=false}){Text("取消")}},
         confirmButton={TextButton({action("amend",false,addition);addition="";writing=false},

@@ -103,7 +103,8 @@ import kotlin.math.sin
     label:String,
     selected:Boolean,
     onClick:()->Unit,
-    modifier:Modifier=Modifier
+    modifier:Modifier=Modifier,
+    enabled:Boolean=true
 ) {
     val skin=LocalDeskSkin.current
     val colors=MaterialTheme.colorScheme
@@ -133,6 +134,7 @@ import kotlin.math.sin
     }
     Surface(
         onClick=onClick,
+        enabled=enabled,
         modifier=modifier.heightIn(min=34.dp).then(if(skin=="glass" && selected) Modifier.shadow(5.dp,shape) else Modifier),
         shape=shape,color=container,border=outline,
         shadowElevation=if(skin=="paper" && selected) 1.dp else 0.dp
