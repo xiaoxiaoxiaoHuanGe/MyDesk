@@ -130,5 +130,3 @@ internal fun shortUsd(amount:Double):String = if(amount>0 && amount<.0001) "<$0.
         }
     }
 }
-
-}
