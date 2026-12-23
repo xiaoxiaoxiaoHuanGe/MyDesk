@@ -1,6 +1,8 @@
 package app.mydesk.android
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -10,6 +12,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -26,14 +29,32 @@ internal fun modeTitle(id:String) = when(id) {
 @Composable
 internal fun EngineTitle(model: AssistantModel, enabled: Boolean, modifier: Modifier=Modifier) {
     val selected=model.engine.text("provider","openai")
+    val skin=LocalDeskSkin.current
+    val colors=MaterialTheme.colorScheme
+    val chipShape=when(skin) {
+        "air" -> RoundedCornerShape(22.dp)
+        "iris" -> RoundedCornerShape(topStart=16.dp,topEnd=16.dp,bottomEnd=6.dp,bottomStart=16.dp)
+        "glass" -> RoundedCornerShape(12.dp)
+        "ink" -> RoundedCornerShape(10.dp)
+        else -> RoundedCornerShape(17.dp)
+    }
+    val chipColor=when(skin) {
+        "paper" -> Color(0xFFEDE0CF)
+        "air" -> Color(0xFFDDEEFF)
+        "iris" -> Color(0xFFE9DDF7)
+        "glass" -> Color(0xFF163F61)
+        else -> Color(0xFF214C3A)
+    }
     Row(modifier.heightIn(min=46.dp),verticalAlignment=Alignment.CenterVertically) {
         Text("MyAgent",style=MaterialTheme.typography.titleLarge,maxLines=1)
         Spacer(Modifier.width(5.dp))
-        Surface(onClick={model.enginePanel=true},enabled=enabled,shape=androidx.compose.foundation.shape.CircleShape,
-            color=MaterialTheme.colorScheme.secondaryContainer) {
+        Surface(onClick={model.enginePanel=true},enabled=enabled,shape=chipShape,
+            color=chipColor,border=if(skin=="glass") BorderStroke(1.dp,Color(0xFF55DDF7).copy(alpha=.55f)) else null) {
             Row(Modifier.padding(horizontal=7.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically) {
                 Text(modelLabel(model.engine.text("model",if(selected=="deepseek")"DeepSeek" else "OpenAI"))+" · "+effortName(model.engine.text("effort")),
-                    style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f,fill=false))
+                    style=MaterialTheme.typography.labelMedium,
+                    color=if(skin=="glass"||skin=="ink") Color(0xFFBCEFFF) else colors.primary,
+                    maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f,fill=false))
                 Icon(androidx.compose.ui.res.painterResource(R.drawable.agent_down),"切换模型与线路检测",Modifier.size(16.dp))
             }
         }
