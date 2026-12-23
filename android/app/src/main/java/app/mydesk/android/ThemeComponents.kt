@@ -23,7 +23,7 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.cos
 import kotlin.math.sin
 
-internal fun deskPanelShape(skin:String=LocalDeskSkin.current):RoundedCornerShape=when(skin) {
+@Composable internal fun deskPanelShape(skin:String=LocalDeskSkin.current):RoundedCornerShape=when(skin) {
     "air" -> RoundedCornerShape(23.dp)
     "iris" -> RoundedCornerShape(topStart=24.dp,topEnd=24.dp,bottomEnd=9.dp,bottomStart=24.dp)
     "glass" -> RoundedCornerShape(17.dp)
@@ -54,7 +54,7 @@ internal fun deskPanelShape(skin:String=LocalDeskSkin.current):RoundedCornerShap
     return BorderStroke(if(skin=="glass") 1.dp else .8.dp,color)
 }
 
-internal fun deskPanelElevation(skin:String=LocalDeskSkin.current):Float=when(skin) {
+@Composable internal fun deskPanelElevation(skin:String=LocalDeskSkin.current):Float=when(skin) {
     "paper" -> 2f
     "air" -> 1f
     "iris" -> 2f
