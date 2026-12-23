@@ -165,6 +165,52 @@ internal fun deskPanelElevation(skin:String):Float=when(skin) {
     }
 }
 
+@Composable internal fun DeskThemeBackground(skin:String,dark:Boolean,modifier:Modifier=Modifier) {
+    Canvas(modifier) {
+        val w=size.width
+        val h=size.height
+        when(skin) {
+            "air" -> {
+                drawRect(Brush.verticalGradient(if(dark) listOf(Color(0xFF142B41),Color(0xFF0E1D2D)) else listOf(Color(0xFFEAF5FF),Color(0xFFF9FCFF)),0f,h))
+                val cloud=Color.White.copy(alpha=if(dark) .035f else .44f)
+                drawOval(cloud,Offset(w*.62f,-h*.07f),Size(w*.55f,h*.17f))
+                drawOval(cloud,Offset(-w*.18f,h*.34f),Size(w*.52f,h*.15f))
+            }
+            "iris" -> {
+                drawRect(Brush.verticalGradient(if(dark) listOf(Color(0xFF272137),Color(0xFF1C1928)) else listOf(Color(0xFFF7F3FD),Color(0xFFF0ECF7)),0f,h))
+                drawCircle(Color(0xFFB99BE8).copy(alpha=if(dark) .035f else .075f),h*.38f,Offset(w*.96f,h*.22f))
+                drawCircle(Color(0xFFE8C8E7).copy(alpha=if(dark) .025f else .07f),h*.26f,Offset(w*.06f,h*.7f))
+            }
+            "glass" -> {
+                drawRect(Brush.verticalGradient(listOf(Color(0xFF07172A),Color(0xFF102A47),Color(0xFF081A2D)),0f,h))
+                drawCircle(Color(0xFF126C9D).copy(alpha=.13f),h*.55f,Offset(w*.92f,h*.14f))
+                drawCircle(Color(0xFF3A6DA4).copy(alpha=.08f),h*.38f,Offset(w*.08f,h*.48f))
+                val line=Path().apply {moveTo(-w*.1f,h*.26f);cubicTo(w*.35f,h*.12f,w*.6f,h*.52f,w*1.08f,h*.18f)}
+                drawPath(line,Color(0xFF4CCFF4).copy(alpha=.08f),style=Stroke(width=14.dp.toPx(),cap=StrokeCap.Round))
+                drawPath(line,Color(0xFF65DFFF).copy(alpha=.18f),style=Stroke(width=1.dp.toPx(),cap=StrokeCap.Round))
+            }
+            "ink" -> {
+                drawRect(Brush.verticalGradient(listOf(Color(0xFF0C211B),Color(0xFF102D25)),0f,h))
+                drawCircle(Color(0xFFE8D8A6).copy(alpha=.08f),h*.13f,Offset(w*.82f,h*.13f))
+                val ridge=Path().apply {moveTo(0f,h*.78f);lineTo(w*.2f,h*.68f);lineTo(w*.43f,h*.76f);lineTo(w*.66f,h*.61f);lineTo(w,h*.72f);lineTo(w,h);lineTo(0f,h);close()}
+                drawPath(ridge,Color(0xFF1B4033).copy(alpha=.58f))
+                for(i in 0..24) {
+                    val x=w*(i/24f)
+                    val base=h*(.84f+(i%3)*.025f)
+                    val ht=h*(.09f+(i%4)*.022f)
+                    val pine=Path().apply {
+                        moveTo(x,base-ht);lineTo(x-ht*.28f,base-ht*.54f);lineTo(x-ht*.12f,base-ht*.54f)
+                        lineTo(x-ht*.36f,base-ht*.2f);lineTo(x-ht*.12f,base-ht*.2f);lineTo(x,base)
+                        lineTo(x+ht*.12f,base-ht*.2f);lineTo(x+ht*.36f,base-ht*.2f)
+                        lineTo(x+ht*.12f,base-ht*.54f);lineTo(x+ht*.28f,base-ht*.54f);close()
+                    }
+                    drawPath(pine,Color(0xFF071A15).copy(alpha=.32f))
+                }
+            }
+        }
+    }
+}
+
 @Composable internal fun DeskThemeHeaderArt(
     skin:String=LocalDeskSkin.current,
     dark:Boolean=false,

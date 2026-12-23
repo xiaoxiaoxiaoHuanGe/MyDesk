@@ -103,14 +103,14 @@ internal fun deskColors(dark:Boolean,skin:String="paper"):ColorScheme {
             Color(0xFF191721),Color(0xFF2D273B),Color(0xFFF1EBFF),Color(0xFFC9C2D9),Color(0xFF4B455A),Color(0xFFF6BCDE))
         else Palette(Color(0xFF5B4199),Color.White,Color(0xFFE6DBFF),Color(0xFFF7F4FF),Color(0xFFF0ECFB),
             Color(0xFF241E36),Color(0xFF56506A),Color(0xFFCEC4DF),Color(0xFF6E365E))
-        "glass" -> if(dark) Palette(Color(0xFFACC8FF),Color(0xFF182744),Color(0xFF384F83),
-            Color(0xFF171D30),Color(0xFF202840),Color(0xFFF1F5FF),Color(0xFFC1CCE6),Color(0xFF455069),Color(0xFF95E5E2))
-        else Palette(Color(0xFF264DA7),Color.White,Color(0xFFDCE6FF),Color(0xFFEDF2FB),Color(0xFFFCFDFF),
-            Color(0xFF151C31),Color(0xFF4E5C76),Color(0xFFCCD6EC),Color(0xFF146766))
-        "ink" -> if(dark) Palette(Color(0xFFA6D6BD),Color(0xFF102E24),Color(0xFF314E45),
-            Color(0xFF131F1D),Color(0xFF1F302D),Color(0xFFEDF5ED),Color(0xFFBED0C7),Color(0xFF3C5149),Color(0xFFF7AB84))
-        else Palette(Color(0xFF245A50),Color(0xFFFFFEF8),Color(0xFFD8E7DD),Color(0xFFF0F2EA),Color(0xFFFFFEF9),
-            Color(0xFF142F2B),Color(0xFF4E625D),Color(0xFFD1DED0),Color(0xFFA7492C))
+        "glass" -> if(dark) Palette(Color(0xFF20C9F2),Color(0xFF06273A),Color(0xFF1C4E6D),
+            Color(0xFF091B30),Color(0xFF102B45),Color(0xFFEAF8FF),Color(0xFFA8C5D8),Color(0xFF2D5876),Color(0xFF78E6FF))
+        else Palette(Color(0xFF20C9F2),Color(0xFF06273A),Color(0xFF1C4E6D),Color(0xFF091B30),Color(0xFF102B45),
+            Color(0xFFEAF8FF),Color(0xFFA8C5D8),Color(0xFF2D5876),Color(0xFF78E6FF))
+        "ink" -> if(dark) Palette(Color(0xFF42B87C),Color(0xFF082C1C),Color(0xFF2C5A43),
+            Color(0xFF0B211B),Color(0xFF17372D),Color(0xFFF0F7F1),Color(0xFFB9D1C2),Color(0xFF315447),Color(0xFFE7B58B))
+        else Palette(Color(0xFF42B87C),Color(0xFF082C1C),Color(0xFF2C5A43),Color(0xFF0B211B),Color(0xFF17372D),
+            Color(0xFFF0F7F1),Color(0xFFB9D1C2),Color(0xFF315447),Color(0xFFE7B58B))
         else -> return base
     }
     return base.copy(
@@ -168,8 +168,10 @@ private fun glassBackdrop(dark:Boolean)=Modifier.drawWithCache {
     CompositionLocalProvider(LocalDeskSkin provides skin) {
         MaterialTheme(colorScheme=colors,typography=text,shapes=shapes) {
             Surface(Modifier.fillMaxSize(),color=colors.background) {
-                Box(Modifier.fillMaxSize().then(if(skin=="glass") glassBackdrop(dark) else Modifier),
-                    propagateMinConstraints=true) {content()}
+                Box(Modifier.fillMaxSize(),propagateMinConstraints=true) {
+                    if(skin!="paper") DeskThemeBackground(skin,dark,Modifier.matchParentSize())
+                    content()
+                }
             }
         }
     }
