@@ -43,3 +43,23 @@ android/app/src/debug/res/raw/mydesk_local_ca.crt
 # Prepared Android update artifacts are deployment state
 /app-updates/
 node_modules/
+
+# Keep device captures, binary releases and local exports out of the source tree.
+.codex-remote-attachments/
+*.apk
+*.aab
+*.apks
+*.ipa
+*.bundle
+*.bak
+*.sqlite
+*.sqlite-*
+*.db-wal
+*.db-shm
+*.p8
+*.ppk
+*.ovpn
+*.mobileconfig
+*.log
+local.properties
+.envrc
