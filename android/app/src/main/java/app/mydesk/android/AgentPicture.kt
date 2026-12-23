@@ -1,7 +1,6 @@
 package app.mydesk.android
 
 import android.content.Intent
-import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -25,31 +24,38 @@ import kotlinx.coroutines.*
 @Composable internal fun AgentPicture(id:String,model:AssistantModel) {
     val ctx=LocalContext.current
     val scope=rememberCoroutineScope()
-    var raw by remember(id){mutableStateOf<ByteArray?>(null)}
-    var preview by remember(id){mutableStateOf<android.graphics.Bitmap?>(null)}
+    var image by remember(model,id){mutableStateOf(model.pictures.cached(id))}
     var info by remember(id){mutableStateOf("")}
     var full by remember(id){mutableStateOf(false)}
     var retry by remember(id){mutableIntStateOf(0)}
     val save=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")){uri->
-        val bytes=raw
-        if(uri!=null && bytes!=null)scope.launch {
-            info=try{withContext(Dispatchers.IO){requireNotNull(ctx.contentResolver.openOutputStream(uri)).use{it.write(bytes)}};"已保存"}
+        if(uri!=null)scope.launch {
+            info=try{
+                val bytes=(image ?: model.pictures.load(id)).png
+                withContext(Dispatchers.IO){requireNotNull(ctx.contentResolver.openOutputStream(uri)).use{it.write(bytes)}}
+                "已保存"
+            }
+            catch(c:CancellationException){throw c}
             catch(_:Exception){"保存未完成"}
         }
     }
-    LaunchedEffect(id,retry) {
+    LaunchedEffect(model,id,retry) {
+        if(image!=null) return@LaunchedEffect
         try {
             info=""
-            val bytes=model.picture(id)
-            preview=withContext(Dispatchers.Default){requireNotNull(BitmapFactory.decodeByteArray(bytes,0,bytes.size))}
-            raw=bytes
+            image=model.pictures.load(id)
         }catch(c:CancellationException){throw c}
         catch(_:Exception){info="图片加载失败，点此重试"}
     }
     Column(Modifier.fillMaxWidth().padding(horizontal=10.dp)) {
-        val bitmap=preview
-        if(bitmap==null && info.isEmpty())LinearProgressIndicator(Modifier.fillMaxWidth())
-        if(bitmap!=null) {
+        val loaded=image
+        if(loaded==null) {
+            Box(Modifier.fillMaxWidth().aspectRatio(1f),contentAlignment=androidx.compose.ui.Alignment.Center) {
+                if(info.isEmpty()) CircularProgressIndicator()
+                else TextButton(onClick={retry++}) { Text(info) }
+            }
+        } else {
+            val bitmap=loaded.preview
             val ratio=bitmap.width.toFloat()/bitmap.height
             Image(bitmap.asImageBitmap(),"生成图片",Modifier.fillMaxWidth().aspectRatio(ratio).clickable{full=true})
             if(full) Dialog(onDismissRequest={full=false}) {
@@ -63,22 +69,24 @@ import kotlinx.coroutines.*
                     scope.launch {
                         try {
                             val uri=withContext(Dispatchers.IO){
-                                require(id.matches(Regex("[a-f0-9]{32}")))
+                                require(pictureId.matches(id))
                                 val f=File(ctx.cacheDir,"image-shares/$id.png")
                                 f.parentFile?.mkdirs()
-                                f.writeBytes(requireNotNull(raw))
+                                f.writeBytes(loaded.png)
                                 FileProvider.getUriForFile(ctx,ctx.packageName+".updates",f)
                             }
                             ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM,uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),"分享图片"))
-                        }catch(_:Exception){ info="分享未完成" }
+                        }catch(c:CancellationException){throw c}
+                        catch(_:Exception){ info="分享未完成" }
                     }
                 }
-                AgentIcon(R.drawable.agent_edit,"继续修改",!model.busy && model.draft.isBlank()){model.draft="修改图片 #"+id.take(8)+"，"}
-                IconButton({model.draft="重新生成图片 #"+id.take(8);model.send("")},enabled=!model.busy && model.draft.isBlank()){
+                val canUsePicture=!model.busy && model.draft.isBlank() && model.attachment==null
+                AgentIcon(R.drawable.agent_edit,"继续修改",canUsePicture){model.draft="修改图片 #"+id.take(8)+"，"}
+                IconButton({model.draft="重新生成图片 #"+id.take(8);model.send("")},enabled=canUsePicture){
                     Icon(Icons.Default.Refresh,"重新生成")
                 }
             }
         }
-        if(info.isNotBlank())Text(info,Modifier.clickable {retry++},style=MaterialTheme.typography.bodySmall)
+        if(loaded!=null && info.isNotBlank())Text(info,style=MaterialTheme.typography.bodySmall)
     }
 }

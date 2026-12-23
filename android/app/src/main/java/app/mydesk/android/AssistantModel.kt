@@ -54,7 +54,9 @@ private fun JsonObject.assistantLine(key: String) = AssistantLine(
     model = text("model",""),
     elapsedMs=text("elapsed_ms","").toLongOrNull(),
     outcome=text("outcome",""),
-    images=(this["images"] as? JsonArray).orEmpty().mapNotNull {(it as? JsonPrimitive)?.content},
+    images=(this["images"] as? JsonArray).orEmpty().mapNotNull {
+        (it as? JsonPrimitive)?.content?.takeIf(pictureId::matches)
+    }.distinct(),
     effort = text("effort","")
 )
 
@@ -94,6 +96,10 @@ internal class AssistantModel(
         "text" !in it || voiceDraft == draft || it.text("text") == draft.trim() && it["attachment"] == attachment
     }
     private var sessionId = ""
+        set(value) {
+            if(field!=value || value.isEmpty()) pictures.clear()
+            field=value
+        }
     var engine by mutableStateOf(JsonObject(emptyMap()))
         private set
     var attachment by mutableStateOf<JsonObject?>(null)
@@ -195,9 +201,15 @@ internal class AssistantModel(
         saved()
     }
 
-    suspend fun picture(id:String):ByteArray {
-        val result=call("files",buildJsonObject {put("session_id",sessionId);put("media",id)})
-        return withContext(Dispatchers.Default) {Base64.getDecoder().decode(result.text("data"))}
+    val pictures by lazy {
+        PictureStore(viewModelScope) { id ->
+            require(pictureId.matches(id))
+            if(!active()) throw CancellationException("登录状态已更新")
+            val sid=sessionId
+            val result=call("files",buildJsonObject {put("session_id",sid);put("media",id)})
+            if(!active() || sid!=sessionId) throw CancellationException("会话已切换")
+            result.text("data","")
+        }
     }
 
     suspend fun files(name: String? = null) = call("files",buildJsonObject {
