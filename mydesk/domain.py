@@ -16,7 +16,7 @@ ACTIVE = ('pending', 'snoozed')
 JOB_ACTIVE = ('dispatching', 'queued', 'running', 'tracking_error')
 TASK_STATES = {'success', 'failed', 'running', 'warning', 'unknown'}
 REMINDERS = '''SELECT r.id,r.title,r.remind_at,r.status,r.created_at,r.completed_at,r.revision,r.notified_at,
-              recurrence.rule AS repeat,recurrence.scheduled_at FROM reminders r
+              recurrence.rule AS repeat,recurrence.scheduled_at,COALESCE((SELECT minutes FROM reminder_nag WHERE reminder_id=r.id),0) AS nag_minutes FROM reminders r
               LEFT JOIN reminder_recurrence recurrence ON recurrence.reminder_id=r.id'''
 
 
@@ -85,6 +85,7 @@ class Desk:
                     PRIMARY KEY(reminder_id, revision, target));
                 CREATE TABLE IF NOT EXISTS reminder_recurrence (
                     reminder_id TEXT PRIMARY KEY, rule TEXT NOT NULL, scheduled_at TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS reminder_nag (reminder_id TEXT PRIMARY KEY, minutes INTEGER NOT NULL);
                 CREATE TABLE IF NOT EXISTS task_events (
                     id INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT UNIQUE,
                     task_id TEXT, task_name TEXT, status TEXT, message TEXT,
@@ -110,7 +111,8 @@ class Desk:
         finally:
             db.close()
 
-    def create_reminder(self, title, remind_at, now, repeat=None):
+    def create_reminder(self, title, remind_at, now, repeat=None, nag_minutes=0):
+        if type(nag_minutes)!=int or not 0<=nag_minutes<=1440:raise ValueError('循环间隔须为 1–1440 分钟')
         title = text_field('提醒' if title is None or isinstance(title, str) and not title.strip() else title, '提醒内容', 200)
         repeat = repeat_rule(repeat)
         if repeat:
@@ -124,7 +126,21 @@ class Desk:
             db.execute('INSERT INTO reminders (id,title,remind_at,status,created_at,completed_at,revision,notified_at) VALUES (:id,:title,:remind_at,:status,:created_at,:completed_at,:revision,:notified_at)', item)
             if repeat:
                 db.execute('INSERT INTO reminder_recurrence VALUES (?,?,?)', (item['id'], item['repeat'], item['scheduled_at']))
+            if nag_minutes:
+                db.execute('INSERT INTO reminder_nag VALUES (?,?)',(item['id'],nag_minutes))
+                item['nag_minutes']=nag_minutes
         return reminder_dict(item)
+
+    def set_nag(self,ident,revision,minutes,now):
+        if type(minutes)!=int or not 0<=minutes<=1440:raise ValueError('间隔不正确')
+        with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            self._roll_repeats(db,now)
+            row=db.execute(REMINDERS+' WHERE r.id=?',(ident,)).fetchone()
+            if not row or row['revision']!=revision or row['status'] not in ACTIVE:raise ValueError('提醒已更新或结束，请重新查询')
+            if minutes:db.execute('INSERT OR REPLACE INTO reminder_nag VALUES (?,?)',(ident,minutes))
+            else:db.execute('DELETE FROM reminder_nag WHERE reminder_id=?',(ident,))
+            return reminder_dict(db.execute(REMINDERS+' WHERE r.id=?',(ident,)).fetchone())
 
     def _roll_repeats(self, db, now):
         for row in db.execute(REMINDERS+" WHERE recurrence.rule IS NOT NULL AND status IN ('pending','snoozed')").fetchall():
@@ -181,7 +197,9 @@ class Desk:
         if revision and revision != row['revision']:
             raise ValueError('这条通知已失效，请打开最新提醒')
         repeat = reminder_dict(row)['repeat']
-        if action == 'pause' and repeat and row['status'] in ACTIVE:
+        if action=='stop_nag':
+            db.execute('DELETE FROM reminder_nag WHERE reminder_id=?',(reminder_id,))
+        elif action == 'pause' and repeat and row['status'] in ACTIVE:
             db.execute("UPDATE reminders SET status='paused',revision=? WHERE id=?", (uuid4().hex, reminder_id))
         elif repeat and ((action == 'resume' and row['status'] == 'paused') or (action == 'complete' and row['status'] in ACTIVE)):
             following = next_time(repeat, max(instant(now), instant(row['scheduled_at']))) if action == 'complete' else next_time(repeat, instant(now))
@@ -196,6 +214,7 @@ class Desk:
             db.execute("UPDATE reminders SET status='snoozed',remind_at=?,revision=?,notified_at=NULL WHERE id=?",
                        (stamp(instant(now) + timedelta(minutes=minutes)), uuid4().hex, reminder_id))
         elif action in ('complete', 'cancel'):
+            db.execute('DELETE FROM reminder_nag WHERE reminder_id=?',(reminder_id,))
             db.execute('UPDATE reminders SET status=?,completed_at=? WHERE id=?',
                        ('completed' if action == 'complete' else 'cancelled', stamp(now), reminder_id))
         else:raise ValueError('不支持的提醒操作')

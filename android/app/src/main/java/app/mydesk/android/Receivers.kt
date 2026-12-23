@@ -16,16 +16,12 @@ class AlarmReceiver: BroadcastReceiver() {
                 graph.ready.await()
                 ReminderDiagnostics.event("ready","authenticated=${graph.state.value.authenticated}")
                 if (graph.state.value.authenticated) {
-                    val reminders=graph.store.visible()
-                    ReminderDiagnostics.event("cache_loaded","count=${reminders.size}")
-                    var displayed=0
-                    reminders.forEach {if(graph.scheduler.deliver(it.id,it.revision)) displayed++}
+                    val displayed=graph.scheduler.reconcile()
                     ReminderDiagnostics.event("delivery_done","display_requests=$displayed")
-                    graph.scheduler.apply(graph.store.visible())
                 } else graph.scheduler.cancelAll()
             } catch(error: Exception) {
                 ReminderDiagnostics.event("failed","error_type=${error.javaClass.simpleName}")
-                throw error
+                context.graph.requestSync()
             } finally {pending.finish();ReminderDiagnostics.event("finished")}
         }
     }
@@ -54,7 +50,14 @@ class RescheduleReceiver: BroadcastReceiver() {
             try {
                 val graph=context.graph
                 graph.ready.await()
-                if (graph.state.value.authenticated) { graph.scheduler.apply(graph.store.visible()); graph.requestSync() }
+                if (graph.state.value.authenticated) {
+                    if(intent.action==Intent.ACTION_BOOT_COMPLETED || intent.action==Intent.ACTION_MY_PACKAGE_REPLACED) {
+                        graph.backgroundReceiving.startIfEnabled()
+                        DeskWidget.refresh(graph)
+                    }
+                    graph.scheduler.reconcile()
+                    graph.requestSync()
+                }
                 else graph.scheduler.cancelAll()
             } finally { pending.finish() }
         }

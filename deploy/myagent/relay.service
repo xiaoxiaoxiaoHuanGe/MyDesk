@@ -1,0 +1,18 @@
+[Unit]
+Description=MyAgent project loopback HTTP relay
+After=docker.service
+[Service]
+ExecStart=/usr/bin/python3 -IB /opt/myagent-ops/relay.py
+DynamicUser=true
+Restart=on-failure
+RestartSec=8
+ProtectSystem=strict
+PrivateTmp=true
+PrivateDevices=true
+NoNewPrivileges=true
+ProtectHome=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_UNIX
+MemoryMax=96M
+[Install]
+WantedBy=multi-user.target

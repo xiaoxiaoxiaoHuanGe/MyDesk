@@ -90,7 +90,7 @@ import androidx.compose.ui.unit.dp
                 Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
                         Text(task.text("task_name"),modifier=Modifier.weight(1f),style=MaterialTheme.typography.titleSmall,maxLines=2,overflow=TextOverflow.Ellipsis)
-                        DeskStateBadge(status(task.text("status")),task.text("status") == "failed")
+                        DeskStateBadge(taskStatus(task), task.text("status") in setOf("failed", "warning", "unknown", "tracking_error") || task.text("message", "").contains("通知失败"))
                     }
                     if(task.text("task_id","").startsWith("github.")) {
                         val parts=task.text("message","").split(" · ").filter {it.isNotBlank() && it != "签到成功" && !it.matches(Regex("成功 \\d+ / 失败 \\d+ / 已签到 \\d+"))}

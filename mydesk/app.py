@@ -17,6 +17,7 @@ from .app_updates import AppUpdates
 from .inbox import IncomingError
 from .auth import Auth
 from .assistant import Assistant
+from .steward_link import DeskTools, Unavailable, rpc, socket_server
 from .agent import AgentError
 from .host_metrics import host_metrics_available
 from .config import Settings,mail_accounts,server_sources
@@ -69,6 +70,7 @@ def create_app(directory, scheduling=True, trusted_proxies=()):
     backup_lock=asyncio.Lock()
     updates=AppUpdates(os.environ.get('MYDESK_UPDATE_DIR',str(directory/'app-updates')))
     sockets={}
+    link=directory/'myagent-link'
     failures={}
     qr_attempts={}
 
@@ -84,8 +86,8 @@ def create_app(directory, scheduling=True, trusted_proxies=()):
                 raise web.HTTPForbidden(text='请求来源无效')
             incoming=request.method=='POST' and re.fullmatch(r'/api/incoming/feishu/[a-f0-9]{32}/[a-f0-9]{64}',request.path) is not None
             qr_public=(request.path=='/api/qr-login' and request.method=='POST') or (request.method=='GET' and re.fullmatch(r'/api/qr-login/[a-f0-9]{32}',request.path))
-            agent_machine=(request.method=='POST' and request.path in ('/api/agent/enroll','/api/agent/report')) or (
-                request.method=='GET' and request.path=='/api/agent/install.sh')
+            agent_machine=(request.method=='POST' and request.path in ('/api/agent/enroll','/api/agent/report','/api/myagent/node','/api/myagent/github')) or (
+                request.method=='GET' and request.path in ('/api/agent/install.sh','/api/myagent/health'))
             private=request.path.startswith('/api/') and not qr_public and request.path not in ('/api/login','/api/notification-action') and not request.path.startswith('/api/webhook/') and not incoming and not agent_machine
             if private:
                 session=await asyncio.to_thread(auth.session,request.cookies.get(COOKIE))
@@ -507,15 +509,71 @@ def create_app(directory, scheduling=True, trusted_proxies=()):
         await (await runtime()).publish()
         return web.json_response(client_result(request,result))
 
+    async def github_hint(request):
+        # The signed event can only expedite the next authenticated read.
+        key_path=directory/'myagent-webhook.key'
+        if not key_path.is_file():raise web.HTTPNotFound()
+        key=key_path.read_bytes().strip()
+        signature=request.headers.get('X-Hub-Signature-256','')
+        if len(key)<32 or not re.fullmatch('sha256=[0-9a-f]{64}',signature):raise web.HTTPForbidden()
+        body=await request.clone(client_max_size=262144).read()
+        if not hmac.compare_digest(signature,'sha256='+hmac.new(key,body,'sha256').hexdigest()):
+            raise web.HTTPForbidden()
+        event=json.loads(body)
+        if request.headers.get('X-GitHub-Event')=='workflow_run' and event.get('action')=='completed':
+            from .github_checkins import bound_run
+            rt=await runtime()
+            repo=event['repository']['full_name'].lower()
+            if not any(spec.get('enabled',True) and (spec['owner']+'/'+spec['repo']).lower()==repo
+                       and bound_run(spec,event['workflow_run']) for spec in rt.config.get('github_tasks',{}).values()):
+                raise web.HTTPForbidden()
+            seen=app[STATE].setdefault('github_events',{})
+            if signature not in seen:
+                if len(seen)>=512:seen.pop(next(iter(seen)))
+                seen[signature]=True
+                rt.last_github_poll=None
+        return web.json_response({'accepted':True},status=202)
+
+    async def myagent_machine(request):
+        if not (link/'enabled').is_file():raise web.HTTPNotFound()
+        health=request.method=='GET'
+        data={'op':'health'}
+        if not health:
+            token=request.headers.get('Authorization','')
+            if not re.fullmatch(r'Bearer [A-Za-z0-9_-]{40,100}',token):raise web.HTTPForbidden()
+            data={'op':'node','token':token[7:],'payload':await request.clone(client_max_size=262144).json()}
+        try:
+            answer=await rpc(link/'agent.sock',data,6)
+        except Unavailable:
+            raise web.HTTPServiceUnavailable(text='助手暂不可用')
+        except ValueError:
+            raise web.HTTPForbidden(text='上报验证失败')
+        return web.json_response(answer)
+
     async def assistant_action(request):
+        if (link/'cutover').exists():raise web.HTTPServiceUnavailable(text='助手正在升级，请稍后重试')
         action = request.match_info['action']
-        if action == 'transcribe':
+        if action in ('transcribe','start'):
             request = request.clone(client_max_size=1024 * 1024)
         payload = await request.json()
         if not isinstance(payload, dict):
             raise web.HTTPBadRequest(text='请求内容无效')
+        payload.pop('_ops_proof',None)
+        if action=='decision' and payload.get('approve') is True and (directory/'ops.key').is_file():
+            rid=payload.get('request_id','')
+            aid=payload.get('approval_id','')
+            if re.fullmatch(r'[A-Za-z0-9_-]{8,80}',rid) and re.fullmatch(r'[a-f0-9]{32}',aid):
+                payload['_ops_proof']=hmac.new((directory/'ops.key').read_bytes(),
+                    ('mydesk-ops-v1/'+rid+'/'+aid).encode(),'sha256').hexdigest()
         try:
-            result = await app[STATE]['assistant'].request(request['session']['username'], action, payload)
+            if (link/'enabled').is_file():
+                rt=await runtime()
+                result=await rpc(link/'agent.sock',dict(op='request',action=action,payload=payload,
+                    user=request['session']['username'],github=bool(rt.github),zone=rt.config.get('timezone','Asia/Shanghai')),60)
+            else:
+                result = await app[STATE]['assistant'].request(request['session']['username'], action, payload)
+        except Unavailable as exc:
+            raise web.HTTPServiceUnavailable(text=str(exc)) from None
         except ValueError as exc:
             raise web.HTTPBadRequest(text=str(exc)) from None
         return web.json_response(result)
@@ -565,9 +623,11 @@ def create_app(directory, scheduling=True, trusted_proxies=()):
             async def deliver_native():await native.drain(now_utc())
             tasks=[asyncio.create_task(background(rt.tick,15)),asyncio.create_task(background(rt.refresh,60)),asyncio.create_task(background(rt.refresh_quote,60)),asyncio.create_task(background(deliver_native,5))] if scheduling else []
             tasks.append(asyncio.create_task(inbox_updates()))
+            bridge=await socket_server(link/'desk.sock',DeskTools(rt)) if link.is_dir() else None
             try:
                 yield
             finally:
+                if bridge:await bridge.cleanup()
                 for task in tasks:
                     task.cancel()
                 await asyncio.gather(*tasks,return_exceptions=True)
@@ -578,6 +638,9 @@ def create_app(directory, scheduling=True, trusted_proxies=()):
     app.cleanup_ctx.append(lifecycle)
     app.on_shutdown.append(shutdown)
     app.router.add_post('/api/assistant/{action}',assistant_action)
+    app.router.add_post('/api/myagent/node',myagent_machine)
+    app.router.add_post('/api/myagent/github',github_hint)
+    app.router.add_get('/api/myagent/health',myagent_machine)
     app.router.add_get('/api/agent/install.sh',agent_endpoint)
     app.router.add_post('/api/agent/issue',agent_endpoint)
     app.router.add_post('/api/agent/enroll',agent_endpoint)

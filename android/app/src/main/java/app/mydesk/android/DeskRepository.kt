@@ -57,10 +57,10 @@ class DeskRepository(val context: Context,val store: NativeStore,val api: ()->My
                     put("id",operation.reminderId); put("revision",operation.revision); put("action",operation.action)
                     put("minutes",operation.minutes); put("occurred_at",operation.occurredAt)
                 })
-                persistAndScheduleReminders({store.receipt(operation.operationId,deskJson.decodeFromJsonElement<Reminder>(result))},{scheduler.apply(store.visible())})
+                persistAndScheduleReminders({store.receipt(operation.operationId,deskJson.decodeFromJsonElement<Reminder>(result))},{scheduler.reconcile()})
             } catch (error: ApiError) {
                 if (error.status == 409 || error.status == 400) {
-                    persistAndScheduleReminders({store.conflict(operation.reminderId)},{scheduler.apply(store.visible())})
+                    persistAndScheduleReminders({store.conflict(operation.reminderId)},{scheduler.reconcile()})
                     conflictMessage="提醒已在其他端更新，未应用旧操作。请检查当前提醒。"
                 } else throw error
             }
@@ -70,13 +70,13 @@ class DeskRepository(val context: Context,val store: NativeStore,val api: ()->My
             store.inboxReceipt(operation.operationId)
         }
         val snapshot=client.request("/api/command","POST",buildJsonObject { put("action","snapshot") })
-        persistAndScheduleReminders({store.accept(snapshot.toString())},{scheduler.apply(store.visible())})
+        persistAndScheduleReminders({store.accept(snapshot.toString())},{scheduler.reconcile()})
         inboxNotifications.sync(snapshot.jsonObject,client)
         true
     }
     suspend fun act(id: String,revision: String,action: String,minutes: Int=10)=syncLock.withLock {
         check(sessionOpen) {"账号已退出，请重新登录"}
-        persistAndScheduleReminders({store.enqueue(id,revision,action,minutes)},{scheduler.apply(store.visible())})
+        persistAndScheduleReminders({store.enqueue(id,revision,action,minutes)},{scheduler.reconcile()})
     }
     suspend fun readInbox(payload: JsonObject)=syncLock.withLock {
         check(sessionOpen && api()!=null) {"账号已退出，请重新登录"}
@@ -84,7 +84,7 @@ class DeskRepository(val context: Context,val store: NativeStore,val api: ()->My
     }
     suspend fun cacheInbox(rows: List<JsonObject>)=syncLock.withLock {if(sessionOpen)store.cacheInbox(rows)}
     suspend fun snapshot(value: String)=syncLock.withLock {if(sessionOpen) {
-        persistAndScheduleReminders({store.accept(value)},{scheduler.apply(store.visible())})
+        persistAndScheduleReminders({store.accept(value)},{scheduler.reconcile()})
         inboxNotifications.sync(deskJson.parseToJsonElement(value).jsonObject,api())
     }}
     suspend fun command(action: String,payload: JsonObject=buildJsonObject { }): JsonElement {

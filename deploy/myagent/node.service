@@ -1,0 +1,31 @@
+[Unit]
+Description=MyAgent outbound monitor
+After=network-online.target myagent-inventory.service
+Wants=network-online.target
+
+[Service]
+User=myagent-node
+Group=myagent-node
+ExecStart=/usr/bin/python3 -IB /opt/myagent/node.py
+StateDirectory=myagent-node
+StateDirectoryMode=0700
+UMask=0077
+Restart=always
+RestartSec=10s
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+InaccessiblePaths=-/run/docker.sock -/run/containerd -/etc/myagent/inventory.json
+CapabilityBoundingSet=
+MemoryMax=96M
+CPUQuota=20%
+TasksMax=24
+
+[Install]
+WantedBy=multi-user.target

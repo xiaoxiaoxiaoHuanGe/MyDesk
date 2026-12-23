@@ -10,8 +10,8 @@ object NotificationInput {
     fun action(intent: Intent): ReminderNotificationAction? {
         val id=intent.getStringExtra("id")?.takeIf {valid(it)} ?: return null
         val revision=intent.getStringExtra("revision")?.takeIf {valid(it)} ?: return null
-        val action=intent.getStringExtra("action")?.takeIf {it in setOf("complete","snooze")} ?: return null
-        val minutes=if(action == "complete") 10 else if(intent.getBooleanExtra("choose_snooze",false)) {
+        val action=intent.getStringExtra("action")?.takeIf {it in setOf("complete","snooze","stop_nag")} ?: return null
+        val minutes=if(action != "snooze") 10 else if(intent.getBooleanExtra("choose_snooze",false)) {
             when(RemoteInput.getResultsFromIntent(intent)?.getCharSequence(SNOOZE_KEY)?.toString()) {
                 "10 分钟" -> 10
                 "30 分钟" -> 30

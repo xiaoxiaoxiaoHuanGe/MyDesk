@@ -48,7 +48,7 @@ class NativeNotifications:
         with self.desk.connect() as db:
             db.execute('BEGIN IMMEDIATE')
             if not db.execute("SELECT 1 FROM sqlite_master WHERE name='inbox_dispatch'").fetchone():return
-            rows=db.execute('SELECT m.*,d.created_at FROM inbox_dispatch d JOIN inbox_messages m ON m.id=d.message_id WHERE d.event_id IS NULL ORDER BY m.seq').fetchall()
+            rows=db.execute('SELECT m.*,d.created_at FROM inbox_dispatch d JOIN inbox_messages m ON m.id=d.message_id WHERE d.event_id IS NULL AND m.archived_at IS NULL ORDER BY m.seq').fetchall()
             for row in rows:
                 if instant(row['created_at'])+timedelta(hours=1)<=now:
                     db.execute('UPDATE inbox_dispatch SET event_id=? WHERE message_id=?',('expired',row['id']))

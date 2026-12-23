@@ -146,7 +146,7 @@ internal fun workbenchFeed(snapshot:JsonObject): List<FeedEntry> {
         FeedKind.MAIL->row.text("sender","").ifBlank {"邮件"}
         FeedKind.NOTICE->row.text("source_name","通知")
         FeedKind.CHECKINS->"自动签到"
-        FeedKind.TASK->"自动任务 · "+status(row.text("status"))
+        FeedKind.TASK->"自动任务 · "+taskStatus(row)
         FeedKind.STEPS->"微信步数"
     }
     val title=when(entry.kind) {
@@ -202,7 +202,7 @@ internal fun workbenchFeed(snapshot:JsonObject): List<FeedEntry> {
         if(batch && expanded) for(task in entry.rows) {
             HorizontalDivider(Modifier.padding(horizontal=18.dp))
             Column(Modifier.fillMaxWidth().clickable {openTask(task)}.padding(horizontal=18.dp,vertical=12.dp)) {
-                Text(task.text("task_name")+" · "+status(task.text("status")),style=MaterialTheme.typography.titleSmall)
+                Text(task.text("task_name")+" · "+taskStatus(task),style=MaterialTheme.typography.titleSmall)
                 Text(task.text("message",""),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }

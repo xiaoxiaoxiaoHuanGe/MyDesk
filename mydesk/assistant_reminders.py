@@ -43,7 +43,7 @@ async def reminder_command(rt,store,turn,route,local):
         when = '1分钟后' if repeat else text_field(route.get('time'),'提醒时间',60)
         parse_time(when,zone,local)
         await asyncio.to_thread(store.reserve,turn)
-        result = await rt.command('reminder/create',dict(title=title,time=when,repeat=repeat),local)
+        result = await rt.command('reminder/create',dict(title=title,time=when,repeat=repeat,**({'nag_minutes':route['nag_minutes']} if route.get('nag_minutes') else {})),local)
     else:
         rows=(await rt.snapshot())['reminders']
         target=route.get('title')
@@ -56,6 +56,8 @@ async def reminder_command(rt,store,turn,route,local):
         if len(matches)!=1:
             return dict(reply='请指出要操作的唯一提醒名称。重名的提醒请直接在提醒列表中处理。',changed=False)
         row=matches[0]
+        if 'expected_revision' in route and (route['expected_revision']!=row['revision'] or route.get('expected_id')!=row['id']):
+            raise ValueError('提醒已变化，请重新核实')
         changes=dict(id=row['id'],revision=row['revision'])
         if kind=='update':
             repeat = _repeat(route,local)
@@ -73,7 +75,10 @@ async def reminder_command(rt,store,turn,route,local):
                 if when<=local:
                     raise ValueError('调整后的提醒时间必须在未来')
                 await asyncio.to_thread(store.reserve,turn)
-                result=await asyncio.to_thread(_reschedule,rt.desk,row,when,local)
+                if hasattr(rt,'reschedule'):
+                    result=await rt.reschedule(row,when,local)
+                else:
+                    result=await asyncio.to_thread(_reschedule,rt.desk,row,when,local)
                 await rt.publish()
         else:
             await asyncio.to_thread(store.reserve,turn)
@@ -86,4 +91,5 @@ async def reminder_command(rt,store,turn,route,local):
     if kind in ('create','update','resume'):
         when=instant(result['remind_at']).astimezone(local.tzinfo)
         reply+=f'下次提醒时间为 {when:%Y-%m-%d %H:%M}。'
+    if result.get('nag_minutes') and kind in ('create','resume','update'):reply+=f" 每 {result['nag_minutes']} 分钟提醒，直到完成。"
     return dict(reply=reply,changed=True)

@@ -30,6 +30,45 @@ class AssistantModelTest {
         Dispatchers.resetMain()
     }
 
+    @Test fun successfulVoiceSendKeepsExistingTypedDraftAndExactNumbers() = runBlocking {
+        model = AssistantModel { action, body ->
+            if (action == "transcribe") buildJsonObject { put("text", "微信步数从 0530 到 6810，1 小时") }
+            else {
+                requests += body
+                buildJsonObject { put("session_id", "s1"); put("reply", "已接收") }
+            }
+        }
+        model.draft = "之前未发送的草稿"
+        model.transcribe(byteArrayOf(1), sendNow = true, ip = "")
+        withTimeout(5000) { model.viewModelScope.coroutineContext.job.children.toList().joinAll() }
+        assertEquals("微信步数从 0530 到 6810，1 小时", requests.single().text("text"))
+        assertEquals("之前未发送的草稿", model.draft)
+    }
+
+    @Test fun answerAndHistoryKeepEvidenceAndOperationReference() {
+        val answer = buildJsonObject {
+            put("session_id", "s1")
+            put("role", "assistant")
+            put("text", "正在核对")
+            put("reply", "正在核对")
+            put("evidence", "北京 10:30\n洛杉矶 10:31")
+            put("operation_id", "r1")
+        }
+        model = AssistantModel { action, _ ->
+            if (action == "history") buildJsonObject {
+                put("session_id", "s1")
+                putJsonArray("messages") { add(answer) }
+            } else answer
+        }
+        model.draft = "昨晚有哪些问题？"
+        model.send("")
+        val receipt = model.lines.last()
+        assertEquals("北京 10:30\n洛杉矶 10:31", receipt.evidence)
+        assertEquals("r1", receipt.operationId)
+        model.open("s1")
+        assertEquals(receipt, model.lines.single())
+    }
+
     @Test fun sendShowsOneBubbleAndClearsDraftBeforeReply() {
         model.draft = "  查询签到  "
         model.send("")

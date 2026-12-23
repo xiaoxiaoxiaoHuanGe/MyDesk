@@ -1,0 +1,47 @@
+[Unit]
+Description=MyDesk native DeepSeek Harness host worker
+Requires=mydesk-dsh.socket
+After=mydesk-dsh.socket
+[Service]
+Type=simple
+User=mydesk-dsh
+Group=mydesk-dsh
+Environment=HOME=/tmp
+Environment=PATH=/usr/local/lib/mydesk-dsh-320/runtime/node_modules/node-linux-x64/bin:/usr/local/bin:/usr/bin:/bin
+Environment=MYDESK_DSH_BIN=/usr/local/lib/mydesk-dsh-320/runtime/node_modules/@deepseek-ai/dsh/lib/bin.js
+WorkingDirectory=/usr/local/lib/mydesk-dsh-320
+ExecStart=/usr/local/lib/mydesk-dsh-320/python/bin/python -IB /usr/local/lib/mydesk-dsh-320/worker.py host
+Restart=always
+RestartSec=4
+UMask=0077
+NoNewPrivileges=true
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=true
+PrivateNetwork=true
+PrivateDevices=true
+PrivateTmp=true
+TemporaryFileSystem=/run /tmp:size=200M /var/tmp:size=16M
+InaccessiblePaths=-/etc/myagent -/etc/letsencrypt -/opt/myagent -/opt/myagent-ops -/opt/mydesk -/opt/mydesk-proxy -/opt/1panel -/var/lib/docker -/var/lib/containerd -/var/backups -/var/log -/srv -/var/www
+ReadWritePaths=/var/lib/mydesk-dsh
+ProtectControlGroups=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectClock=true
+ProtectProc=invisible
+RestrictNamespaces=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+TasksMax=100
+MemoryMax=750M
+LimitFSIZE=134217728
+LimitCORE=0
+CPUQuota=100%
+KillMode=control-group
+StandardOutput=null
+StandardError=journal
+[Install]
+WantedBy=multi-user.target

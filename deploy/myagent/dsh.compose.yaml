@@ -1,0 +1,28 @@
+name: myagent-dsh
+services:
+  compute:
+    image: ${COMPUTE_IMAGE:?Select a tested compute image}
+    container_name: myagent-compute
+    user: "0:10001"
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID]
+    security_opt: ["no-new-privileges:true"]
+    init: true
+    working_dir: /
+    restart: unless-stopped
+    entrypoint: ["python","-IB","/compute.py"]
+    command: []
+    cpus: 0.35
+    mem_limit: 135m
+    pids_limit: 8
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=4m,mode=0700
+    volumes:
+      - ./compute:/compute
+    healthcheck:
+      test: ["CMD","python","-c","import pathlib;assert pathlib.Path('/compute/python.sock').is_socket()"]
+      interval: 15s
+      timeout: 4s
+      retries: 3

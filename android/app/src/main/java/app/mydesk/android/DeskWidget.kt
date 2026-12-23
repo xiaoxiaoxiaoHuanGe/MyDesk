@@ -21,13 +21,11 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 
 private const val DESKTOP_PREFIX="app.mydesk.android.desktop."
 private const val REFRESH_ACTION="app.mydesk.android.REFRESH_WIDGET"
 private const val REFRESH_WORK="mydesk-home-widget"
-private val destinations=setOf("home","pending","mail","notice","ip","voice","steps","new_reminder")
+private val destinations=setOf("home","pending","mail","notice","ip","voice","steps","new_reminder","agent","reminders")
 
 /** Launcher intents can only select a page. They never carry a command, recipient, or payload. */
 internal fun desktopAction(intent:Intent):String? {
@@ -47,7 +45,7 @@ internal fun widgetSummary(state:HomeState,now:Instant):WidgetSummary {
         return WidgetSummary(state.skin,state.theme,false,"请登录 MyDesk")
     }
     val snapshot=state.snapshot ?: return WidgetSummary(state.skin,state.theme,true,"等待工作台同步")
-    val quote=snapshot.obj("daily_quote")
+    val quote=state.previewVerse ?: snapshot.obj("daily_quote")
     val due=state.reminders.filter {reminder->
         reminder.status in setOf("pending","snoozed") &&
             runCatching {Instant.parse(reminder.remindAt)<=now}.getOrDefault(false)
@@ -111,13 +109,8 @@ internal fun widgetViews(context:Context,model:WidgetSummary,network:WidgetIp?):
     views.setTextColor(R.id.widget_pending_label,muted)
     views.setTextColor(R.id.widget_mail_label,muted)
     views.setTextColor(R.id.widget_notice_label,muted)
-    val stamp=current?.let {
-        val date=it.time.atZone(ZoneId.systemDefault())
-        val pattern=if(date.toLocalDate()==java.time.LocalDate.now()) "HH:mm" else "MM-dd HH:mm"
-        date.format(DateTimeFormatter.ofPattern(pattern))
-    }.orEmpty()
     label(R.id.widget_ip,current?.text ?: if(model.authenticated) "正在检测出口 IP" else "—",accent)
-    label(R.id.widget_time,stamp,muted)
+    views.setTextColor(R.id.widget_time,muted)
     link(R.id.widget_open,"home")
     link(R.id.widget_network,"ip")
     link(R.id.widget_open_pending,"pending")
@@ -157,6 +150,11 @@ class DeskWidget:AppWidgetProvider() {
         fun observe(graph:AppGraph) {
             // Also runs when Android sends MY_PACKAGE_REPLACED to RescheduleReceiver.
             graph.scope.launch { installVoiceShortcut(graph.context) }
+            graph.scope.launch {
+                graph.state.filter {it.ready}.map {desktopCards(it,Instant.now())}.distinctUntilChanged().collect {
+                    CardWidgets.render(graph)
+                }
+            }
             graph.scope.launch {
                 graph.state.filter {it.ready}.map {widgetSummary(it,Instant.now())}.distinctUntilChanged().collect {
                     refresh(graph)

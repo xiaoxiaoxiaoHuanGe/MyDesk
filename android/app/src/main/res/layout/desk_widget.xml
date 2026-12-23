@@ -48,8 +48,9 @@
                 android:layout_marginHorizontal="6dp" android:maxLines="2" android:ellipsize="end"
                 android:text="@string/widget_wait" android:textSize="13sp"
                 android:gravity="center_vertical" android:textColor="#526274"/>
-            <TextView
+            <TextClock
                 android:id="@+id/widget_time"
+                android:format12Hour="h:mm" android:format24Hour="HH:mm"
                 android:layout_width="wrap_content" android:layout_height="wrap_content"
                 android:textSize="11sp" android:textColor="#5D6065"/>
         </LinearLayout>

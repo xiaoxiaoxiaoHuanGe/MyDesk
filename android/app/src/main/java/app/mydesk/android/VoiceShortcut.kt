@@ -16,7 +16,7 @@ import java.security.SecureRandom
 private const val VOICE_PROOF="app.mydesk.android.extra.VOICE_LAUNCH"
 private const val VOICE_ID="assistant_voice"
 
-// MainActivity is exported. Only the launcher shortcut receives this per-install capability.
+// MainActivity is exported. Only the immutable widget action or launcher shortcut receives this per-install capability.
 // Do not put it in shortcut metadata, the intent URI, saved settings, logs or account backups.
 @Synchronized private fun voiceKey(context:Context,create:Boolean):ByteArray? {
     val store=AtomicFile(context.noBackupFilesDir.resolve("voice-launch-key"))
@@ -37,6 +37,12 @@ private const val VOICE_ID="assistant_voice"
         throw failure
     }
     return key
+}
+
+internal fun attachVoiceProof(context:Context,intent:Intent) {
+    runCatching {voiceKey(context,create=true)}.getOrNull()?.let {
+        intent.putExtra(VOICE_PROOF,Base64.encodeToString(it,Base64.NO_WRAP))
+    }
 }
 
 internal fun isTrustedVoiceShortcut(context:Context,intent:Intent):Boolean {

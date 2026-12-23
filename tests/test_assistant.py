@@ -95,6 +95,116 @@ class AssistantTests(unittest.IsolatedAsyncioTestCase):
             await bot.request('a','models',dict(base_url='https://other.example.com/v1'))
         self.assertTrue((await self.assistant().request('a','settings',{}))['configured'])
 
+    async def test_single_step_submission_overrides_pending_plan_and_never_repeats(self):
+        bot = self.assistant()
+        pending = await bot.request('a','chat',dict(text='微信步数目标 6123 步，用时 3 分钟',request_id=uuid4().hex))
+        self.assertIn('从多少步',pending['reply'])
+        data=dict(session_id=pending['session_id'],request_id=uuid4().hex,
+                  text='请帮我单次提交步数，步数为6256')
+        first, duplicate = await asyncio.gather(*(bot.request('a','chat',data) for _ in range(2)))
+        self.assertEqual(first,duplicate)
+        self.assertTrue(first['changed'])
+        self.assertNotIn('confirm_id',first)
+        self.assertIn('6,256',first['reply'])
+        self.assertIn('排队',first['reply'])
+        self.assertNotIn('成功',first['reply'])
+        self.assertNotIn('steps_pending',bot.store.turn('a',dict(data,request_id=uuid4().hex))['context'])
+        self.assertEqual(first,await self.assistant().request('a','chat',data))
+        self.rt.github.dispatch.assert_awaited_once_with(6256)
+        self.assertIsNone(self.rt.step_plans.snapshot()['run'])
+        self.assertIsNone(self.rt.step_plans.claim(NOW+timedelta(days=1),self.config))
+        busy=await bot.request('a','chat',dict(data,request_id=uuid4().hex))
+        self.assertFalse(busy['changed'])
+        self.rt.github.dispatch.assert_awaited_once_with(6256)
+
+    async def test_single_steps_voice_and_missing_count(self):
+        bot = self.assistant()
+        pending=await bot.request('a','chat',dict(text='帮我一次性提交微信步数',request_id=uuid4().hex))
+        self.assertFalse(pending['changed'])
+        self.assertIn('多少步',pending['reply'])
+        self.rt.github.dispatch.assert_not_awaited()
+        data=dict(session_id=pending['session_id'],text='六千二百五十六步。',request_id=uuid4().hex)
+        self.assertTrue((await bot.request('a','chat',data))['changed'])
+        self.rt.github.dispatch.assert_awaited_once_with(6256)
+        self.assertIsNone(self.rt.step_plans.snapshot()['run'])
+
+    async def test_single_steps_dont_join_or_replace_live_runs(self):
+        plans=self.rt.step_plans
+        plans.start(dict(start=3000,increment=100,interval_minutes=1,target=7000),NOW,self.config)
+        bot=self.assistant()
+        async def check():
+            previous=plans.snapshot()['run']
+            answer=await bot.request('a','chat',dict(text='微信步数直接提交 6,256 步',request_id=uuid4().hex))
+            self.assertFalse(answer['changed'])
+            self.assertIn('计划',answer['reply'])
+            self.assertEqual(plans.snapshot()['run'],previous)
+            self.rt.github.dispatch.assert_not_awaited()
+        await check()
+        job=plans.claim(NOW,self.config)
+        await check()
+        self.desk.update_job(job['id'],status='failed',message='模拟失败')
+        plans.reconcile(NOW)
+        self.assertEqual('paused',plans.snapshot()['run']['status'])
+        await check()
+
+    async def test_single_steps_unknown_result_cannot_be_retried(self):
+        self.rt.github.dispatch.side_effect=TimeoutError()
+        request=dict(text='帮我提交一次六千二百五十六步',request_id=uuid4().hex)
+        bot=self.assistant()
+        result=await bot.request('a','chat',request)
+        self.assertIn('未确认',result['reply'])
+        self.assertNotIn('成功',result['reply'])
+        self.assertEqual(result,await bot.request('a','chat',request))
+        self.rt.github.dispatch.assert_awaited_once_with(6256)
+
+    async def test_single_steps_never_guess_values_or_act_on_questions(self):
+        bot=self.assistant()
+        with patch.object(bot,'_route',AsyncMock(return_value={'action':'steps_start'})), \
+             patch('mydesk.assistant.configured',return_value={}):
+            for prompt in ('不要提交一次6256步','可以直接提交6256步吗？','查询提交一次6256步的结果',
+                           '如果提交一次6256步','别提交6256步','提交一次6256步和7000步',
+                           '提交一次微信步数 30001','提交一次微信步数 -10','提交一次6256.5步',
+                           '提醒我提交一次6256步','昨天提交一次6256步','明天直接提交6256步'):
+                with self.subTest(prompt=prompt):
+                    answer=await bot.request('a','chat',dict(text=prompt,request_id=uuid4().hex))
+                    self.assertFalse(answer['changed'])
+        self.rt.github.dispatch.assert_not_awaited()
+        self.assertIsNone(self.rt.step_plans.snapshot()['run'])
+
+    async def test_single_steps_never_complete_a_stale_plan_by_accident(self):
+        bot=self.assistant()
+        with patch.object(bot,'_route',AsyncMock(return_value={'action':'steps_start'})), \
+             patch('mydesk.assistant.configured',return_value={}):
+            for prompt in ['不提交6256步','请勿提交6256步','微信步数提交十一次','微信步数提交1次,明天6256步',
+                           '提交一次6256步可以吗？','昨天提交了6256步','直接提交0万步','提交一次步数，6256步对吗',
+                           '提交一次步数，6256步，共两次','直接提交一次步数6256，等5分钟']:
+                with self.subTest(prompt=prompt):
+                    first=await bot.request('a','chat',dict(text='微信步数到10000步，60分钟',request_id=uuid4().hex))
+                    result=await bot.request('a','chat',dict(text=prompt,session_id=first['session_id'],request_id=uuid4().hex))
+                    self.assertFalse(result['changed'])
+                    self.rt.github.dispatch.assert_not_awaited()
+                    self.assertIsNone(self.rt.step_plans.snapshot()['run'])
+
+    async def test_single_steps_voice_particles_dont_resume_an_old_plan(self):
+        bot=self.assistant()
+        pending=await bot.request('a','chat',dict(text='微信步数到10000步，60分钟',request_id=uuid4().hex))
+        data=dict(text='直接帮我提交一次步数，六千二百五十六步吧。',request_id=uuid4().hex,session_id=pending['session_id'])
+        result=await bot.request('a','chat',data)
+        self.assertTrue(result['changed'])
+        self.rt.github.dispatch.assert_awaited_once_with(6256)
+        self.assertIsNone(self.rt.step_plans.snapshot()['run'])
+
+    async def test_single_steps_respect_daily_minimum(self):
+        bot=self.assistant()
+        request=dict(text='提交一次步数 6256',request_id=uuid4().hex)
+        self.assertTrue((await bot.request('a','chat',request))['changed'])
+        job=self.desk.active_jobs()[0]
+        self.desk.update_job(job['id'],status='success',message='模拟成功')
+        reply=await bot.request('a','chat',dict(text='提交一次步数 6234',request_id=uuid4().hex))
+        self.assertFalse(reply['changed'])
+        self.assertIn('不能低于',reply['reply'])
+        self.rt.github.dispatch.assert_awaited_once_with(6256)
+
     async def test_chat_missing_start_idempotence_and_confirm(self):
         bot = self.assistant()
         def payload(text, session_id=None):

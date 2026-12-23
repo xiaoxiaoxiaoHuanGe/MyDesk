@@ -3,18 +3,21 @@ import asyncio
 import json
 import re
 import sqlite3
+from contextvars import ContextVar
 from datetime import timedelta
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from .assistant_api import api, complete, configured, transcribe
-from .assistant_steps import clarify_steps, step_fields
+from .assistant_steps import clarify_steps, single_submission, step_fields, step_intent, step_progress
 from .assistant_store import AssistantStore, encode
 from .assistant_read import is_today_agenda, read_source, today_agenda
 from .assistant_reminders import reminder_command
 from .domain import instant, stamp, text_field
 from .runtime import now_utc
 from .step_plans import LIVE
+
+HARNESS_TURN = ContextVar("mydesk_harness_turn",default=None)
 
 
 ROUTER = """你是 MyDesk 的指令解析器，只能处理 MyDesk 业务。只输出一个 JSON 对象。
@@ -38,6 +41,7 @@ READER = """你是 MyDesk 的只读助手，按用户提问用简体中文简要
 IDENTIFIER = re.compile(r'[A-Za-z0-9_-]{8,80}')
 NO_WRITE = re.compile(r'别再|别把|别帮|不要|不想|不用|不必|不需要|没有要求|不要动|先别|禁止|有没有|是否|可否|能否|能不能|可不可以|怎么|如何|如果|假如|假设|[?？]|吗[。！!]*$')
 HABIT = re.compile('习惯|上次|惯例|平时|照旧|以往|往常|老样子')
+STEP_QUERY = re.compile(r'昨天|昨晚|前天|之前|过去|已经|历史|上次提交|记录|例如|比如|假定|别|勿|不提交|不执行|不设置|不安排|不修改|不能|不要|上周|后天|下周|以后')
 REMINDER_INTENT = {
     'reminder_create':r'提醒|闹钟|待办|叫我|提醒我|记得',
     'reminder_update':r'改|推迟|延后|延迟|提前|调整|挪到|换成',
@@ -136,6 +140,21 @@ class Assistant:
         context=turn['context']
         zone = self.runtime.config.get('timezone','Asia/Shanghai')
         local = now_utc().astimezone(ZoneInfo(zone))
+        once_until = context.pop('single_step_until',None)
+        pending_until = context.pop('steps_pending_until', None)
+        if not pending_until or instant(pending_until) <= now_utc():
+            context.pop('steps_pending', None)
+        intent = step_intent(text, 'steps_pending' in context)
+        if intent not in ('steps','followup','step_homophone'):
+            context.pop('steps_pending', None)
+        if intent == 'ambiguous' and not NO_WRITE.search(text):
+            return _reply('你是要设置微信步数，还是要处理服务部署？', reason='step_ambiguous')
+        if intent == 'step_homophone':
+            text = text.replace('部署', '步数')
+        if (intent == 'steps' or context.get('source') == 'steps') and re.fullmatch(
+                r'(?:看看|查看|查询)?(?:微信)?(?:步数)?(?:计划)?(?:执行到哪|进展如何|进度|到多少步|多少步)(?:里|儿)?(?:了|啦|呢)?[?？。]?', text):
+            run = (await self.runtime.steps_db('snapshot'))['run']
+            return _reply(step_progress(run), steps=True, run_id=run and run['id'])
         if is_today_agenda(text):
             context.pop('clarification',None)
             context['source']='reminders'
@@ -143,14 +162,40 @@ class Assistant:
             return _reply(today_agenda(snapshot['reminders'],local))
         # A data source never enters the mutating router. Local quantity extraction
         # also prevents a model from silently guessing a missing starting value.
-        step_topic = 'steps_pending' in context or re.search(r'步数|[0-9零一二三四五六七八九十百千万两]\s*步',text)
+        step_topic = intent in ('steps','followup','step_homophone')
         quantity = bool(re.search(r'\d|[零一二三四五六七八九十百千万两半]',text))
         other = re.search('提醒|通知|邮件|邮箱|服务器|网络|签到|闹钟|查看|查询|进度|多少步了|取消|暂停|停止|终止|恢复|不要|别提交|每天|明天',text)
+        waiting_once = bool(once_until and instant(once_until)>now_utc())
+        if (step_topic or waiting_once) and not other and not NO_WRITE.search(text) and not STEP_QUERY.search(text):
+            try:
+                single = single_submission(text,awaiting_count=waiting_once)
+            except ValueError as exc:
+                return _reply(str(exc))
+            if single is not None:
+                context.pop('steps_pending',None)
+                context.pop('clarification',None)
+                if single=='missing':
+                    context['single_step_until']=stamp(now_utc()+timedelta(minutes=5))
+                    return _reply('这次要提交多少步？')
+                return await self._single_step(turn,single)
+        if step_topic and STEP_QUERY.search(text):
+            other = True
         if step_topic and (quantity or HABIT.search(text)) and not other and not NO_WRITE.search(text) and ('steps_pending' in context or
                 re.search(r'到|至|加|设置|步数|提交|安排',text)):
-            return await self._steps(turn)
-        config = configured(await asyncio.to_thread(self.store.settings,turn['user'],secret=True),{})
-        route = await self._route(config,turn,local)
+            result = await self._steps(turn)
+            if intent == 'step_homophone':
+                result.setdefault('reason',intent)
+            return result
+        context.pop('steps_pending', None)
+        if HARNESS_TURN.get() is not None:
+            if action_match:=re.fullmatch(r'(?:请|帮我)?(?:停止|终止|取消|恢复|继续)(?:本轮|当前)?(?:微信)?步数(?:计划|任务)?[。！]?',text):
+                route={'action':'steps_resume' if re.search('恢复|继续',action_match.group()) else 'steps_stop'}
+                config=None
+            else:
+                return await HARNESS_TURN.get()(turn,phone_ip)
+        else:
+            config = configured(await asyncio.to_thread(self.store.settings,turn['user'],secret=True),{})
+            route = await self._route(config,turn,local)
         action = route.get('action')
         if route.get('preference') in ('brief','detailed') and re.search('以后|下次|习惯|记住|偏好',text):
             turn['preferences']['style']=route['preference']
@@ -165,8 +210,10 @@ class Assistant:
         if NO_WRITE.search(text):
             return _reply('请直接说明希望在 MyDesk 执行的操作。')
         if action=='steps_start' and step_topic:
+            if other:
+                return _reply('本次未提交，请单独说明步数要求。',reason='step_route_conflict')
             return await self._steps(turn)
-        if action in ('steps_stop','steps_resume') and '步' in text:
+        if action in ('steps_stop','steps_resume') and '步' in text and intent != 'deployment':
             if not re.search('停止|终止|取消' if action=='steps_stop' else '恢复|继续',text):
                 return _reply('请明确说明是否要终止或恢复本轮步数。')
             run=(await self.runtime.steps_db('snapshot'))['run']
@@ -196,9 +243,28 @@ class Assistant:
             raise ValueError('模型未返回有效的操作')
         return result
 
+    async def _single_step(self,turn,steps):
+        if not self.runtime.github:
+            return _reply('请先在「工具 → 设置 → 服务接入」中配置微信步数工作流。')
+        await asyncio.to_thread(self.store.reserve,turn)
+        try:
+            job = await self.runtime.command('wxstep/submit',dict(steps=steps,standalone=True))
+        except ValueError as exc:
+            return _reply(str(exc))
+        if not job or job['status']=='tracking_error':
+            return _reply(f'{steps:,} 步的提交结果尚未确认，请在「工具 → 微信步数 → 手动提交」检查，避免重复提交。',changed=True)
+        if job['status']=='failed':
+            return _reply(f'{steps:,} 步提交失败，请在「工具 → 微信步数 → 手动提交」查看详情。',changed=True)
+        status={'queued':'正在排队','running':'正在执行','success':'已完成'}.get(job['status'],'正在处理')
+        return _reply(f'已提交一次 {steps:,} 步，{status}。',changed=True)
+
     async def _steps(self,turn):
         text,context=turn['text'],turn['context']
-        params = step_fields(text,context.get('steps_pending'))
+        previous = context.pop('steps_pending', None)
+        try:
+            params = step_fields(text,previous)
+        except ValueError as exc:
+            return _reply(str(exc),reason='step_invalid')
         if HABIT.search(text):
             habit = await self.runtime.steps_db('habitual_steps',turn['user'])
             for field,value in habit.items():
@@ -206,16 +272,21 @@ class Assistant:
         question = clarify_steps(params)
         if question:
             context['steps_pending']=params
-            return _reply(question)
-        context.pop('steps_pending',None)
+            context['steps_pending_until']=stamp(now_utc()+timedelta(minutes=5))
+            return _reply(question,reason='step_missing' if '重新' not in question else 'step_conflict')
+        context['source']='steps'
         run = (await self.runtime.steps_db('snapshot'))['run']
         if run and run['status'] in LIVE:
+            current = run['params']
+            if (current['start'],current['target'],current.get('duration_minutes')) == (
+                    params['start'],params['target'],params['minutes']):
+                return _reply(step_progress(run), steps=True, run_id=run['id'], reason='step_repeat')
             confirmation=uuid4().hex
             context['proposal']=dict(id=confirmation,run_id=run['id'],params=params,
                                      expires=stamp(now_utc()+timedelta(minutes=15)))
             return _reply(f"当前目标是 {run['params']['target']:,} 步。要结束本轮，改为从 "
                           f"{params['start']:,} 步到 {params['target']:,} 步，用时 {params['minutes']} 分钟吗？",
-                          confirm_id=confirmation)
+                          confirm_id=confirmation,reason='step_active')
         return await self._start(turn,params)
 
     async def _start(self,turn,params,replacing=None):
@@ -225,7 +296,16 @@ class Assistant:
         start,target,minutes=params['start'],params['target'],params['minutes']
         now=now_utc()
         await asyncio.to_thread(self.store.reserve,turn)
-        run=await rt.steps_db('start_timed',start,target,minutes,now,rt.config,replacing,turn['user'])
+        try:
+            run=await rt.steps_db('start_timed',start,target,minutes,now,rt.config,replacing,turn['user'])
+        except ValueError as exc:
+            if replacing is not None:
+                raise
+            if '起始步数低于' in str(exc):
+                turn['context'].update(steps_pending=dict(target=target,minutes=minutes),
+                                       steps_pending_until=stamp(now+timedelta(minutes=5)))
+                return _reply(f'起点 {start:,} 步低于今天已确认的步数。请重新指定起点。',reason='step_conflict')
+            return _reply(str(exc),reason='step_conflict')
         await rt.advance_steps(now)
         await rt.publish()
         current=(await rt.steps_db('snapshot'))['run']
@@ -233,7 +313,7 @@ class Assistant:
                f'预计用时 {minutes} 分钟。')
         if current and current['id']==run['id'] and current['status']=='paused':
             reply+='本轮已暂停，请查看步数记录并确认提交状态。'
-        return _reply(reply,changed=True,steps=True)
+        return _reply(reply,changed=True,steps=True,run_id=run['id'])
 
     async def _read(self,config,turn,source,phone_ip,local):
         data = await read_source(self.runtime,turn,source,phone_ip)

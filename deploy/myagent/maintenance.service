@@ -1,0 +1,19 @@
+[Unit]
+Description=MyAgent bounded disk housekeeping
+After=docker.service
+[Service]
+Type=oneshot
+Environment=DOCKER_CONFIG=/tmp/docker-maintenance
+Environment=HOME=/tmp
+ExecStart=/usr/bin/python3 -IB /opt/myagent/maintenance.py
+PrivateNetwork=true
+RestrictAddressFamilies=AF_UNIX
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=yes
+ProtectSystem=full
+UMask=0077
+Nice=15
+CPUQuota=50%
+MemoryMax=192M
+TimeoutStartSec=10min

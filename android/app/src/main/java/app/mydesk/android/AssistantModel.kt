@@ -10,6 +10,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -27,7 +30,32 @@ internal data class AssistantLine(
     val user: Boolean,
     val text: String,
     val confirmation: String = "",
-    val steps: Boolean = false
+    val steps: Boolean = false,
+    val evidence: String = "",
+    val operationId: String = "",
+    val report: String = "",
+    val usage: JsonObject? = null,
+    val model: String = "",
+    val elapsedMs:Long?=null,
+    val outcome:String="",
+    val images:List<String> = emptyList(),
+    val effort: String = ""
+)
+
+private fun JsonObject.assistantLine(key: String) = AssistantLine(
+    user = text("role") == "user",
+    text = text(key, ""),
+    confirmation = text("confirm_id", ""),
+    steps = text("steps") == "true",
+    evidence = text("evidence", ""),
+    operationId = text("operation_id", ""),
+    report = text("report", ""),
+    usage = this["usage"] as? JsonObject,
+    model = text("model",""),
+    elapsedMs=text("elapsed_ms","").toLongOrNull(),
+    outcome=text("outcome",""),
+    images=(this["images"] as? JsonArray).orEmpty().mapNotNull {(it as? JsonPrimitive)?.content},
+    effort = text("effort","")
 )
 
 private fun AppGraph.refreshAfterAssistantChange(session: MyDeskApi) {
@@ -61,8 +89,23 @@ internal class AssistantModel(
         private set
     var error by mutableStateOf("")
     private var failedRequest by mutableStateOf<JsonObject?>(null)
-    val retry get() = failedRequest?.takeIf { "text" !in it || it.text("text") == draft.trim() }
+    private var voiceDraft by mutableStateOf<String?>(null)
+    val retry get() = failedRequest?.takeIf {
+        "text" !in it || voiceDraft == draft || it.text("text") == draft.trim() && it["attachment"] == attachment
+    }
     private var sessionId = ""
+    var engine by mutableStateOf(JsonObject(emptyMap()))
+        private set
+    var attachment by mutableStateOf<JsonObject?>(null)
+    var live by mutableStateOf<JsonObject?>(null)
+        private set
+    var controlBusy by mutableStateOf(false)
+        private set
+    var attached = true
+    var enginePanel by mutableStateOf(false)
+    private var useDsh = false
+    val isDsh get() = engine.text("engine") == "DSH"
+    val hasSession get() = sessionId.isNotBlank()
     private var job: Job? = null
     val busy get() = progress.isNotEmpty()
 
@@ -103,6 +146,129 @@ internal class AssistantModel(
         draft = ""
         error = ""
         failedRequest = null
+        voiceDraft = null
+        attachment = null
+        enginePanel = false
+        live = null
+    }
+
+    fun connectEngine() {
+        attached = true
+        if (busy) return
+        useDsh = true
+        run("正在连接") {
+            val info = try {
+                call("engine", buildJsonObject { put("op", "status") })
+            } catch (e: ApiError) {
+                if (e.status == 404 || e.status == 400 && e.message.orEmpty().contains("不支持")) {
+                    useDsh = false
+                    return@run
+                }
+                throw e
+            }
+            engine = info
+            val row = info["active"] as? JsonObject ?: live ?: return@run
+            val id = row.text("session_id", "")
+            if (id.isBlank()) return@run
+            val messages = call("history", buildJsonObject { put("session_id", id) }).rows("messages")
+            sessionId = id
+            history = false
+            if (info["active"] !is JsonObject) {
+                lines = messages.map { it.assistantLine("text") }
+                live = null
+                return@run
+            }
+            follow(row, messages.map { it.assistantLine("text") } + AssistantLine(true,row.text("text")))
+        }
+    }
+
+    fun selectProvider(provider: String) = run("正在切换") {
+        val result = call("engine", buildJsonObject { put("op","select");put("provider",provider) })
+        val typed = draft
+        clear()
+        draft = typed
+        engine = result
+    }
+
+    fun settings(body: JsonObject, saved: () -> Unit = {}) = run("正在检查") {
+        engine = call("engine",body)
+        saved()
+    }
+
+    suspend fun picture(id:String):ByteArray {
+        val result=call("files",buildJsonObject {put("session_id",sessionId);put("media",id)})
+        return withContext(Dispatchers.Default) {Base64.getDecoder().decode(result.text("data"))}
+    }
+
+    suspend fun files(name: String? = null) = call("files",buildJsonObject {
+        put("session_id",sessionId)
+        if (name != null) put("name",name)
+    })
+
+    fun control(action: String, approve: Boolean = false, supplement: String = "") {
+        val current = live ?: return
+        if (action=="decision" && (supplement.isBlank() || supplement!=current.text("approval_id"))) {
+            error="审批内容已更新，请重新核对"
+            return
+        }
+        if (controlBusy) return
+        controlBusy = true
+        viewModelScope.launch {
+            try {
+                val body = buildJsonObject {
+                    put("request_id",current.text("request_id"))
+                    if (action=="decision") {
+                        put("approval_id",current.text("approval_id"));put("approve",approve)
+                    }
+                    if (action=="amend") {
+                        put("amend_id",java.util.UUID.randomUUID().toString());put("text",supplement.trim())
+                    }
+                }
+                call(action,body)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (e: Exception) {
+                error = assistantError(e)
+            } finally { controlBusy = false }
+        }
+    }
+
+    private suspend fun follow(first: JsonObject, base: List<AssistantLine>) {
+        var data=first
+        var failures=0
+        sessionId=data.text("session_id")
+        val target=buildJsonObject {put("request_id",first.text("request_id"))}
+        while (active()) {
+            val state=data.text("state")
+            val updates=(data["amendments"] as? JsonArray).orEmpty().mapNotNull {
+                (it as? JsonPrimitive)?.content?.let { value -> AssistantLine(true,value) }
+            }
+            val message=data.text("reply","")
+            val pending=state in listOf("running","queued","approval")
+            lines=base + updates + if (message.isBlank()) emptyList() else listOf(data.assistantLine("reply"))
+            live=if (pending) data else null
+            if (!pending) {
+                (data["cost"] as? JsonObject)?.let { engine=JsonObject(engine+("cost" to it)) }
+                if (data.text("changed")=="true") refresh()
+                return
+            }
+            progress=data.text("progress","正在处理")
+            if (!attached) return
+            delay(if (state=="approval") 1200 else 550)
+            try {
+                data=call("progress",target)
+                failures=0
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (e: Exception) {
+                if (++failures>=4) {
+                    error="连接中断，任务可能仍在运行。请重新连接查看。"
+                    return
+                }
+                progress="正在重新连接"
+                delay(1000L*failures)
+            }
+        }
     }
 
     fun toggleHistory() {
@@ -122,10 +288,7 @@ internal class AssistantModel(
         check(data.text("session_id", "") == id)
         clear()
         sessionId = id
-        lines = data.rows("messages").map { row ->
-            AssistantLine(row.text("role") == "user", row.text("text", ""),
-                row.text("confirm_id", ""), row.text("steps") == "true")
-        }
+        lines = data.rows("messages").map { it.assistantLine("text") }
     }
 
     fun send(ip: String) {
@@ -145,20 +308,33 @@ internal class AssistantModel(
     }
 
     fun resend(request: JsonObject) {
-        if (request == retry) run("正在重试") { submit(request) }
+        if (request == retry) run("正在重试") { submit(request, keepDraft = voiceDraft == draft) }
     }
 
-    private suspend fun submit(request: JsonObject) {
+    private suspend fun submit(request: JsonObject, keepDraft: Boolean = false) {
+        val streaming = useDsh && "text" in request
+        if (streaming && !isDsh) {
+            error="请先重新连接 MyAgent"
+            return
+        }
+        val payload = if (streaming && "provider" !in request) buildJsonObject {
+            request.forEach { (k,v) -> put(k,v) }
+            put("provider",engine.text("provider"))
+            if (!keepDraft) attachment?.let { put("attachment",it) }
+        } else request
         val question = request.text("text", if (request.text("replace") == "true") "替换为新计划" else "保留原计划")
         val previous = lines
-        val sentDraft = draft.takeIf { "text" in request }
+        val sentDraft = draft.takeIf { "text" in request && !keepDraft }
         failedRequest = null
+        voiceDraft = null
         if (sentDraft != null) draft = ""
-        lines = previous + AssistantLine(true, question)
+        val filename = (payload["attachment"] as? JsonObject)?.text("name", "")
+        lines = previous + AssistantLine(true, if (filename.isNullOrBlank()) question else "$question\n📎 $filename")
 
         val response = try {
-            call("chat", request).also {
-                check(it.text("session_id", "").isNotEmpty() && it.text("reply", "").isNotBlank())
+            call(if (streaming) "start" else "chat", payload).also {
+                check(it.text("session_id", "").isNotEmpty() && (if (streaming) it.text("request_id","").isNotBlank()
+                    else it.text("reply", "").isNotBlank()))
             }
         } catch (cancel: CancellationException) {
             throw cancel
@@ -166,12 +342,17 @@ internal class AssistantModel(
             // The server may have accepted the request. Retry the same UUID until the user edits it.
             lines = previous
             if (sentDraft != null && draft.isEmpty()) draft = sentDraft
-            failedRequest = request
+            if (keepDraft) voiceDraft = draft
+            failedRequest = payload
             throw e
         }
         sessionId = response.text("session_id")
-        lines = lines + AssistantLine(false, response.text("reply"),
-            response.text("confirm_id", ""), response.text("steps") == "true")
+        if (streaming) {
+            if (!keepDraft) attachment = null
+            follow(response,lines)
+            return
+        }
+        lines = lines + response.assistantLine("reply")
         if (response.text("changed") == "true") refresh()
     }
 
@@ -181,9 +362,10 @@ internal class AssistantModel(
         val words = data.text("text", "").trim()
         require(words.isNotEmpty()) { "没有识别出内容，请重试" }
         if (sendNow) {
-            draft = words
+            val keepDraft = draft.isNotBlank()
+            if (!keepDraft) draft = words
             progress = "正在处理"
-            submit(assistantChatRequest(sessionId, words, ip, retry))
+            submit(assistantChatRequest(sessionId, words, ip, retry), keepDraft)
         } else {
             draft = if (draft.isBlank()) words else draft.trimEnd() + " " + words
         }

@@ -1,0 +1,11 @@
+[Unit]
+Description=Refresh local MyAgent inventory every minute
+
+[Timer]
+OnBootSec=10s
+OnUnitActiveSec=60s
+AccuracySec=2s
+Unit=myagent-inventory.service
+
+[Install]
+WantedBy=timers.target

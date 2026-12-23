@@ -1,0 +1,9 @@
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+USER root
+COPY wheels/*.whl /opt/wheels/
+RUN python -m pip install --no-index --find-links=/opt/wheels --no-cache-dir deepseek-harness-sdk==0.3.0rc2
+COPY dsh_worker.py /worker.py
+RUN chmod 0444 /worker.py
+USER 10001:10001
+ENTRYPOINT ["python","-IB","/worker.py"]

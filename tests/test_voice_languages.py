@@ -30,7 +30,7 @@ class VoiceLanguageTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(base64.b64decode(self.voice),dict(fields)['file'])
 
     async def test_short_replies_still_work(self):
-        for value in ['6235','6,235 步','OpenAI API','二十分钟','查一下 VPS 的 IP']:
+        for value in ['6256','6,256 步','OpenAI API','二十分钟','查一下 VPS 的 IP']:
             result,_=await self.transcribed(dict(text=value,languages=[]))
             self.assertEqual(result,value)
 

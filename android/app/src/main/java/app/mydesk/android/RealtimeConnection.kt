@@ -18,7 +18,8 @@ internal class RealtimeConnection(
     private val accept: suspend (String)->Unit,
     private val connected: (Boolean)->Unit,
     private val checkUpdates: suspend ()->Unit={},
-    private val connectionState: (RealtimeStatus)->Unit={}
+    private val connectionState: (RealtimeStatus)->Unit={},
+    private val idleMs:Long=65_000L
 ) {
     private var visible=false
     private var receiving=false
@@ -27,6 +28,9 @@ internal class RealtimeConnection(
     val running: Boolean @Synchronized get()=job?.isActive==true
     @Synchronized fun foreground(value: Boolean) {visible=value;refresh()}
     @Synchronized fun background(value: Boolean) {receiving=value;refresh()}
+    @Synchronized fun networkRestored() {
+        if(receiving || visible) { disconnect();refresh() }
+    }
     @Synchronized fun clear() {visible=false;receiving=false;disconnect()}
     @Synchronized fun refresh() {
         if(!visible && !receiving) {disconnect();return}
@@ -51,7 +55,7 @@ internal class RealtimeConnection(
             var delayMs=2000L
             while(currentCoroutineContext().isActive && api()!=null) {
                 try {
-                    if(!synchronize()) break
+                    if(!synchronize()) { if(api()==null) break else throw java.io.IOException("sync unavailable") }
                     if(isVisible()) checkUpdates()
                     val client=api() ?: break
                     val messages=Channel<String>(Channel.CONFLATED)
@@ -66,13 +70,24 @@ internal class RealtimeConnection(
                         override fun onClosed(webSocket: WebSocket,code: Int,reason: String) {messages.close()}
                     })
                     try {
-                        for(text in messages) {
+                        while (currentCoroutineContext().isActive) {
+                            // The server publishes snapshots every 15 s. A responsive TCP
+                            // connection alone does not prove the snapshot stream is healthy.
+                            val result=withTimeoutOrNull(idleMs) { messages.receiveCatching() }
+                            if(result==null) {
+                                ReminderDiagnostics.event("snapshot_timeout")
+                                break
+                            }
+                            val text=result.getOrNull() ?: break
                             val message=deskJson.parseToJsonElement(text).jsonObject
                             if(message.text("type")=="snapshot" && api()===client) accept(message.obj("state").toString())
                         }
                     } finally {socket.cancel();messages.cancel()}
                     delayMs=2000L
-                } catch(cancel: CancellationException) {throw cancel}
+                } catch(cancel: CancellationException) {
+                    currentCoroutineContext().ensureActive()
+                    ReminderDiagnostics.event("realtime_retry","stage=cancelled_sync")
+                }
                   catch(error: Exception) {
                       ReminderDiagnostics.event("realtime_retry","error_type=${error.javaClass.simpleName}")
                   }

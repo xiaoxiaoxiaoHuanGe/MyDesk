@@ -1,0 +1,17 @@
+{
+  "version": "2.0",
+  "statement": [
+    {
+      "effect": "allow",
+      "action": [
+        "name/dnspod:DescribeDomainList",
+        "name/dnspod:DescribeDomain",
+        "name/dnspod:DescribeRecordList",
+        "name/dnspod:CreateRecord",
+        "name/dnspod:ModifyRecord",
+        "name/dnspod:DeleteRecord"
+      ],
+      "resource": ["qcs::dnspod::uin/OWNER_UIN:domain/DOMAIN_ID"]
+    }
+  ]
+}

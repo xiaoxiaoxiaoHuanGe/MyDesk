@@ -9,7 +9,8 @@ import kotlinx.serialization.json.*
 @Serializable
 data class Reminder(val id: String, val title: String, @SerialName("remind_at") val remindAt: String,
                     val status: String, val revision: String,val repeat: ReminderRepeat?=null,
-                    @SerialName("scheduled_at") val scheduledAt: String?=null)
+                    @SerialName("scheduled_at") val scheduledAt: String?=null,
+                    @SerialName("nag_minutes") val nagMinutes:Int=0)
 
 @Serializable
 data class PendingAction(val operationId: String, val reminderId: String, val revision: String,
@@ -23,6 +24,7 @@ object ReminderPolicy {
             "complete" -> if(reminder.repeat!=null) followingOccurrence(reminder,Instant.parse(action.occurredAt)).copy(revision="local:${action.operationId}") else reminder.copy(status="completed", revision="local:${action.operationId}")
             "pause" -> reminder.copy(status="paused",revision="local:${action.operationId}")
             "resume" -> reminder.repeat?.let {rule->val at=rule.next(Instant.parse(action.occurredAt));reminder.copy(status="pending",remindAt=at.toString(),scheduledAt=at.toString(),revision="local:${action.operationId}")} ?: reminder
+            "stop_nag" -> reminder.copy(nagMinutes=0)
             "cancel" -> reminder.copy(status="cancelled", revision="local:${action.operationId}")
             else -> error("无效提醒操作")
         }
@@ -36,9 +38,26 @@ object ReminderPolicy {
     fun conflict(actions: List<PendingAction>, reminderId: String): List<PendingAction> = actions.filterNot { it.reminderId == reminderId }
 }
 
+internal fun Reminder.slot(now:Instant):Long {
+    if(nagMinutes !in 1..1440) return 0
+    return (now.epochSecond-Instant.parse(remindAt).epochSecond).coerceAtLeast(0)/(nagMinutes*60L)
+}
+internal fun Reminder.alertKey(now:Instant):String = slot(now).let { if(it==0L) revision else "$revision#$it" }
+internal fun Reminder.nextAlert(receipt:String?,now:Instant):Instant? {
+    if(status!="pending" && status!="snoozed") return null
+    val start=Instant.parse(remindAt)
+    if(nagMinutes in 1..1440) {
+        val tick=slot(now)
+        val next=start.plusSeconds((tick+if(receipt==alertKey(now))1 else 0)*nagMinutes*60)
+        return if(repeat==null) next else minOf(next,Instant.parse(followingOccurrence(this,now).remindAt))
+    }
+    if(receipt!=revision && receipt?.startsWith("$revision#")!=true) return start
+    return repeat?.let {Instant.parse(followingOccurrence(this,now).remindAt)}
+}
+
 object DeliveryPolicy {
     fun shouldDisplay(reminder: Reminder, revision: String, delivered: String?, now: Instant): Boolean =
-        reminder.status in setOf("pending", "snoozed") && reminder.revision == revision && delivered != revision && Instant.parse(reminder.remindAt) <= now
+        reminder.status in setOf("pending", "snoozed") && reminder.revision == revision && reminder.nextAlert(delivered,now)?.let {it<=now}==true
 }
 
 object InputRules {

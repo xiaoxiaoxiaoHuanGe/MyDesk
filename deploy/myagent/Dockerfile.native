@@ -1,0 +1,8 @@
+# BASE_IMAGE includes the pinned Python SDK and runtime wheel (Dockerfile.dsh).
+# Build in a private context containing worker.py and verified Linux runtime/node_modules.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+COPY worker.py /worker.py
+COPY runtime/ /opt/native/
+ENV PATH=/opt/native/node_modules/node-linux-x64/bin:$PATH MYDESK_DSH_BIN=/opt/native/node_modules/@deepseek-ai/dsh/lib/bin.js
+ENTRYPOINT ["python","-IB","/worker.py"]

@@ -38,7 +38,7 @@ class PushDelivery(private val context: Context,private val inbox: PushInbox,pri
             val reminder=store.visible().firstOrNull {it.id == receipt.reference && it.revision == receipt.revision}
             if(reminder == null || receipt.expiresAt <= System.currentTimeMillis()) inbox.phase(receipt.eventId,"superseded")
             else if(!allowed(context) || manager.getNotificationChannel("reminders")?.importance == NotificationManager.IMPORTANCE_NONE) inbox.phase(receipt.eventId,"blocked")
-            else if(scheduler.deliver(reminder.id,reminder.revision)) inbox.phase(receipt.eventId,"display_requested")
+            else if(scheduler.deliver(reminder.id,reminder.revision) || store.delivered(reminder.id)==reminder.revision) inbox.phase(receipt.eventId,"display_requested")
         }
     }
     companion object {

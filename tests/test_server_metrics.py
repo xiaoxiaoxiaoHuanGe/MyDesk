@@ -27,7 +27,7 @@ class OnePanelNetworkTests(unittest.IsolatedAsyncioTestCase):
                     ({'netBytesSent': 0, 'netBytesRecv': 0}, (0, 0)),
                     ({'netBytesSent': True, 'netBytesRecv': -1}, (None, None)),
                     ({'netBytesSent': '100', 'netBytesRecv': 1.5}, (None, None)),
-                    ({'netBytesSent': 17090330372}, (17090330372, None)),
+                    ({'netBytesSent': 17179869184}, (17179869184, None)),
                 ]
                 for counters, expected in cases:
                     with self.subTest(counters=counters):

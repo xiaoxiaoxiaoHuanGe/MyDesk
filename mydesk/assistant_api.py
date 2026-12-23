@@ -7,11 +7,15 @@ import json
 import re
 import socket
 import unicodedata
+from contextvars import ContextVar
 from urllib.parse import urlsplit
 
 import aiohttp
 
 from .assistant_store import DEFAULTS
+
+MODEL_METER = ContextVar('myagent_meter', default=None)
+OPENAI_ROUTER = ContextVar('myagent_openai_routes',default=None)
 
 
 def configured(values, payload):
@@ -60,16 +64,22 @@ class PublicResolver(aiohttp.resolver.ThreadedResolver):
 
 
 async def api(config, path, *, body=None, form=None):
+    meter=MODEL_METER.get()
+    if meter is not None and path != 'models':
+        meter()
     method = 'GET' if body is None and form is None else 'POST'
     headers = {'Authorization':'Bearer '+config['api_key']}
     url = config['base_url']+'/'+path
-    timeout = aiohttp.ClientTimeout(total=40,connect=12)
+    is_image=path in ('images/generations','images/edits')
+    timeout = aiohttp.ClientTimeout(total=300 if is_image else 40,connect=12)
     try:
         connector = aiohttp.TCPConnector(resolver=PublicResolver())
         async with aiohttp.ClientSession(connector=connector, cookie_jar=aiohttp.DummyCookieJar(),
                                          timeout=timeout) as session:
+            routes=OPENAI_ROUTER.get()
+            egress=routes.select(config) if routes else config['proxy']
             async with session.request(method,url,headers=headers,json=body,data=form,
-                                       proxy=config['proxy'] or None, allow_redirects=False) as response:
+                                       proxy=egress or None, allow_redirects=False) as response:
                 if response.status in (401,403):
                     raise ValueError('模型接口拒绝访问，请检查密钥和权限')
                 if response.status==429:
@@ -79,7 +89,7 @@ async def api(config, path, *, body=None, form=None):
                 data = bytearray()
                 async for chunk in response.content.iter_chunked(16384):
                     data.extend(chunk)
-                    if len(data)>2*1024*1024:
+                    if len(data)>(88 if is_image else 2)*1024*1024:
                         raise ValueError('模型接口返回内容过大')
         result = json.loads(data)
     except (aiohttp.ClientError, OSError, asyncio.TimeoutError):
@@ -88,6 +98,9 @@ async def api(config, path, *, body=None, form=None):
         raise ValueError('模型接口未返回有效 JSON') from None
     if not isinstance(result,dict) or config['api_key'].encode() in data and len(config['api_key'])>8:
         raise ValueError('模型接口返回数据异常')
+    from .billing import METER
+    if METER.get() and path in ('responses','chat/completions'):
+        METER.get()(config['model'],result.get('usage'))
     return result
 
 
@@ -142,7 +155,7 @@ def _voice_form(config, audio):
         # Keep compatibility with gateways that only accept the single language field.
         form.add_field('model','gpt-4o-mini-transcribe')
         form.add_field('language','zh')
-    form.add_field('prompt','以普通话为主，夹杂少量英文。中文用简体中文，英文名称、缩写和数字按原话保留。只转写实际说出的内容。')
+    form.add_field('prompt','以普通话为主，夹杂少量英文。中文用简体中文，英文名称、缩写和数字按原话保留。只转写实际说出的内容。结合单位区分微信步数与服务器部署。常见名称有 MyDesk、MyAgent、GitHub、Docker、VPS。')
     form.add_field('file',audio,filename='voice.m4a',content_type='audio/mp4')
     return form
 

@@ -11,6 +11,9 @@ import kotlinx.serialization.json.*
 import java.time.Instant
 import java.util.UUID
 
+internal fun archivedNotices(inbox:JsonObject)=(inbox["archived_ids"] as? JsonArray).orEmpty()
+    .mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.takeIf {id->id.matches(Regex("[0-9a-f]{32}"))} }.toSet()
+
 class NativeStore(context: Context, memory: Boolean = false) {
     private val db=if (memory) Room.inMemoryDatabaseBuilder(context,DeskDatabase::class.java).build()
                    else Room.databaseBuilder(context,DeskDatabase::class.java,"mydesk.db").addMigrations(object: Migration(1,2) {
@@ -27,7 +30,13 @@ class NativeStore(context: Context, memory: Boolean = false) {
     suspend fun accept(snapshot: String) = db.withTransaction {
         val data=deskJson.parseToJsonElement(snapshot).jsonObject
         val reminders=deskJson.decodeFromJsonElement<List<Reminder>>(data["reminders"] ?: JsonArray(emptyList()))
-        for(row in data.obj("inbox").rows("recent")) {
+        val inbox=data.obj("inbox")
+        val oldArchived=dao.loadSnapshot()?.let {archivedNotices(deskJson.parseToJsonElement(it.json).jsonObject.obj("inbox"))}.orEmpty()
+        for(id in archivedNotices(inbox)-oldArchived) {
+            dao.dropArchived(id)
+            dao.delivery(DeliveryRow("archived:"+id,"yes"))
+        }
+        for(row in inbox.rows("recent")) {
             val old=dao.inboxMessage(row.text("id"))?.let {deskJson.parseToJsonElement(it.json).jsonObject}
             val merged=buildJsonObject {old?.forEach {(k,v)->put(k,v)};row.forEach {(k,v)->put(k,v)}}
             dao.inboxCache(InboxCacheRow(row.text("id"),row.text("seq").toLong(),merged.toString()))
@@ -39,7 +48,7 @@ class NativeStore(context: Context, memory: Boolean = false) {
     }
     suspend fun visible(): List<Reminder> = ReminderPolicy.visible(dao.reminders().map { deskJson.decodeFromString(it.json) }, pending())
     suspend fun enqueue(id: String, revision: String, action: String, minutes: Int = 10): PendingAction = db.withTransaction {
-        require(action in setOf("complete","cancel","snooze","pause","resume") && minutes in setOf(10,30,60))
+        require(action in setOf("complete","cancel","snooze","pause","resume","stop_nag") && minutes in setOf(10,30,60))
         val reminder=visible().firstOrNull { it.id == id && it.revision == revision }
         require(reminder != null) { "提醒已更新或处理，请查看当前状态" }
         // Persist a locally projected occurrence before queuing an action against its new revision.
@@ -98,6 +107,8 @@ data class ActionRow(@PrimaryKey(autoGenerate=true) val sequence: Long=0,val ope
 @Entity(tableName="inbox_read") data class InboxReadRow(@PrimaryKey val operationId: String,val json: String)
 @Entity(tableName="inbox_cache") data class InboxCacheRow(@PrimaryKey val id: String,val seq: Long,val json: String)
 @Dao interface DeskDao {
+    @Query("DELETE FROM inbox_cache WHERE id=:id") suspend fun dropArchived(id:String)
+    @Query("SELECT * FROM snapshot LIMIT 1") suspend fun loadSnapshot():SnapshotRow?
     @Query("SELECT * FROM inbox_read ORDER BY rowid") fun watchInboxReads(): Flow<List<InboxReadRow>>
     @Query("SELECT * FROM inbox_read ORDER BY rowid") suspend fun inboxReads(): List<InboxReadRow>
     @Insert suspend fun inboxRead(row: InboxReadRow)

@@ -34,6 +34,7 @@ class Inbox:
                     UNIQUE(source_id,idempotency_key));
                 CREATE INDEX IF NOT EXISTS inbox_source_seq ON inbox_messages(source_id,seq);
                 CREATE TABLE IF NOT EXISTS inbox_dispatch(message_id TEXT PRIMARY KEY,created_at TEXT NOT NULL,event_id TEXT);
+                CREATE TABLE IF NOT EXISTS closed_decisions(k TEXT PRIMARY KEY,closed_at TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS inbox_rate(source_id TEXT NOT NULL,received_at TEXT NOT NULL);
                 CREATE INDEX IF NOT EXISTS inbox_rate_source ON inbox_rate(source_id,received_at);
             ''')
@@ -128,12 +129,25 @@ class Inbox:
             for identifier in ids:
                 db.execute('UPDATE inbox_messages SET archived_at=?,read_at=COALESCE(read_at,?) WHERE id=?',(stamp(now) if archived else None,stamp(now),identifier))
         return {'saved':True}
+    def settle(self,keys,now):
+        if not isinstance(keys,list) or len(keys)>100 or not all(isinstance(k,str) and re.fullmatch('[a-f0-9]{64}',k) for k in keys):
+            raise ValueError('审批归档标识无效')
+        changed=0
+        with self.desk.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            for k in keys:
+                if not db.execute('INSERT OR IGNORE INTO closed_decisions VALUES (?,?)',(k,stamp(now))).rowcount:continue
+                changed+=db.execute("UPDATE inbox_messages SET archived_at=?,read_at=COALESCE(read_at,?) WHERE source_id='00000000000000000000000000000001' AND idempotency_key=? AND archived_at IS NULL",(stamp(now),stamp(now),k)).rowcount
+            db.execute("DELETE FROM closed_decisions WHERE closed_at<?",(stamp(now-timedelta(days=100)),))
+        return changed
+
     def snapshot(self,now):
         with self.desk.connect() as db:
             db.execute('BEGIN IMMEDIATE')
             self._prune(db,now)
+            archived=[r[0] for r in db.execute("SELECT id FROM inbox_messages WHERE archived_at IS NOT NULL ORDER BY archived_at DESC LIMIT 256")]
             recent=[dict(r) for r in db.execute('SELECT seq,id,source_id,source_name,title,received_at,read_at,archived_at,substr(body,1,500) AS summary FROM inbox_messages WHERE archived_at IS NULL ORDER BY seq DESC LIMIT 3')]
             unread=db.execute('SELECT COUNT(*) FROM inbox_messages WHERE read_at IS NULL AND archived_at IS NULL').fetchone()[0]
             latest=db.execute('SELECT COALESCE(MAX(seq),0) FROM inbox_messages').fetchone()[0]
             sources=[dict(r) for r in db.execute('SELECT id,name,kind,enabled,last_received_at FROM notification_sources WHERE deleted_at IS NULL ORDER BY rowid')]
-        return {'archive_supported':True,'supported':True,'recent':recent,'unread':unread,'latest_seq':latest,'sources':sources}
+        return {'archived_ids':archived,'archive_supported':True,'supported':True,'recent':recent,'unread':unread,'latest_seq':latest,'sources':sources}

@@ -1,0 +1,9 @@
+[Unit]
+Description=MyAgent disk policy check
+[Timer]
+OnCalendar=*-*-* *:0/15:00
+Persistent=true
+AccuracySec=15s
+Unit=myagent-maintenance.service
+[Install]
+WantedBy=timers.target

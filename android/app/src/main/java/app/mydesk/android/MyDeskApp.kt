@@ -19,7 +19,7 @@ data class HomeState(val snapshot: JsonObject?=null,val reminders: List<Reminder
     val ready: Boolean=false,val message: String="",val pushStatus: JsonObject?=null,val deviceName: String="",val syncing: Boolean=false,val realtimeConnected: Boolean=false,
     val realtimeStatus: RealtimeStatus=RealtimeStatus.CONNECTING,val notice: String="",
     val skin: String="paper",val seenMessages: Set<String> = emptySet(),
-    val operations: Set<String> = emptySet()) {
+    val operations: Set<String> = emptySet(),val previewVerse:JsonObject?=null) {
     val busy: Boolean get() = operations.any { !it.startsWith("ack:") && !it.startsWith("background:") }
     fun acknowledging(token: String) = "ack:$token" in operations
     fun editingReminder(id: String) = "reminder:$id" in operations
@@ -39,9 +39,49 @@ class AppGraph(val context: Context,val prefs: AppPrefs=AppPrefs(context)) {
     internal val updates=AppUpdateController(context,scope,{client?.takeIf {state.value.authenticated}},{invalidateSession(it)})
     private val readStore=context.getSharedPreferences("workbench_seen",Context.MODE_PRIVATE)
     val ready=CompletableDeferred<Unit>()
-    private var activityVisible=false
+    @Volatile private var activityVisible=false
+    private val verses=java.util.concurrent.LinkedBlockingQueue<JsonObject>(4)
+    private val warming=java.util.concurrent.atomic.AtomicBoolean()
+    private fun warmVerses() {
+        val api=assistantSession() ?: return
+        if(!activityVisible || !warming.compareAndSet(false,true)) return
+        scope.launch {
+            try {
+                repeat(5) {
+                    if(!activityVisible || verses.remainingCapacity()==0 || assistantSession()!==api) return@launch
+                    val verse=api.request("/api/command","POST",buildJsonObject {put("action","quote/preview")}).jsonObject
+                    if(assistantSession()!==api || verse.text("ticket","").isBlank()) return@launch
+                    if(verse.text("text")!=state.value.snapshot?.obj("daily_quote")?.text("text") &&
+                        verses.none { it.text("text")==verse.text("text") }) verses.offer(verse)
+                    delay(950)
+                }
+            } catch(c:CancellationException) { throw c }
+            catch(_:Exception) { /* Old servers still support quote/next. */ }
+            finally { warming.set(false) }
+        }
+    }
+    internal fun nextVerse() {
+        val api=assistantSession() ?: return
+        perform("quote/next") {
+            val preview=verses.poll()?.takeIf {it.text("text")!=state.value.snapshot?.obj("daily_quote")?.text("text")}
+            if(preview!=null) mutable.update {it.copy(previewVerse=preview)}
+            try {
+                val result=authorized {api.request("/api/command","POST",buildJsonObject {
+                    put("action","quote/next")
+                    if(preview!=null) put("payload",buildJsonObject { put("ticket",preview.text("ticket")) })
+                }).jsonObject}
+                if(assistantSession()===api) {
+                    mutable.update { state -> state.copy(snapshot=state.snapshot?.let {JsonObject(it+("daily_quote" to result))}) }
+                    if(!state.value.realtimeConnected) requestSync()
+                }
+            } finally {
+                mutable.update {it.copy(previewVerse=null)}
+                warmVerses()
+            }
+        }
+    }
     private val realtime=RealtimeConnection(scope,http,{client?.takeIf {state.value.authenticated && it.vault.cookie.isNotEmpty()}},
-        synchronize={sync()},accept={repo.snapshot(it)},connected={value->mutable.update {it.copy(connected=value,realtimeConnected=value)}},checkUpdates={updates.check()},
+        synchronize={sync(refreshPush=false)},accept={repo.snapshot(it)},connected={value->mutable.update {it.copy(connected=value,realtimeConnected=value)}},checkUpdates={updates.check()},
         connectionState={value->mutable.update {it.copy(realtimeStatus=value)}})
     internal val backgroundReceiving=BackgroundReceiving(context,{state.value.authenticated},realtime::background)
     private val manualSyncLock=kotlinx.coroutines.sync.Mutex()
@@ -111,7 +151,7 @@ class AppGraph(val context: Context,val prefs: AppPrefs=AppPrefs(context)) {
         push.bind(repo.registration); push.refresh(repo.registration)
         mutable.update { it.copy(server=base,authenticated=true,message="已登录，提醒已同步") }
         schedulePeriodic(); realtime.foreground(activityVisible)
-        if(activityVisible) backgroundReceiving.startIfEnabled()
+        if(activityVisible) {backgroundReceiving.startIfEnabled();warmVerses()}
     }
     suspend fun logout() {
         ready.await(); updates.reset(); stopSessionConnection()
@@ -135,12 +175,12 @@ class AppGraph(val context: Context,val prefs: AppPrefs=AppPrefs(context)) {
     fun dismissMessage(value: String) {
         mutable.update { if (it.authenticated && it.message==value) it.copy(message="") else it }
     }
-    suspend fun sync(): Boolean {
+    suspend fun sync(refreshPush:Boolean=true): Boolean {
         ready.await()
         try {
             val result=repo.sync()
             val active=result && state.value.authenticated && client?.vault?.cookie?.isNotEmpty() == true
-            if(active) push.refresh(repo.registration)
+            if(active && refreshPush) push.refresh(repo.registration)
             mutable.update { it.copy(message=repo.conflictMessage ?: it.message) }
             return active
         } catch (error: ApiError) {
@@ -265,11 +305,18 @@ class AppGraph(val context: Context,val prefs: AppPrefs=AppPrefs(context)) {
         realtime.foreground(true)
         scope.launch {
             ready.await()
-            if(activityVisible && state.value.authenticated) backgroundReceiving.startIfEnabled()
+            if(activityVisible && state.value.authenticated) {
+                backgroundReceiving.startIfEnabled()
+                warmVerses()
+                schedulePeriodic()
+            }
         }
     }
+    internal fun networkRestored() = realtime.networkRestored()
     fun stopForeground() {activityVisible=false;realtime.foreground(false)}
     private fun stopSessionConnection() {
+        verses.clear()
+        mutable.update {it.copy(previewVerse=null)}
         backgroundReceiving.suspendReceiving()
         realtime.clear()
     }

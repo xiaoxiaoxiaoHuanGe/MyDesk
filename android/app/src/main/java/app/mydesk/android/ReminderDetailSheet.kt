@@ -37,6 +37,10 @@ import androidx.compose.ui.text.font.FontWeight
                         DeskStateBadge(reminderStatusLabel(reminder))
                     }
                     Text(reminderTime(reminder.remindAt,zone,true),style=MaterialTheme.typography.bodyLarge)
+                    if(reminder.nagMinutes>0) {
+                        Text("每 ${reminder.nagMinutes} 分钟提醒，直到完成")
+                        TextButton({onAction(reminder,"stop_nag",10)},enabled=!busy){ Text("停止重复") }
+                    }
                     reminder.repeat?.let {Text("${it.label()} · ${it.timezone}",style=MaterialTheme.typography.bodyMedium)}
                 }
             }

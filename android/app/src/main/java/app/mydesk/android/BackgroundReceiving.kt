@@ -9,7 +9,7 @@ import kotlinx.coroutines.flow.update
 
 internal data class BackgroundReceiveState(val enabled: Boolean=false,val active: Boolean=false,val starting: Boolean=false,val error: String="")
 
-/** User opt-in persists locally; only a visible Activity starts the foreground service. */
+/** User opt-in persists locally; restore only on visible entry, reboot or package replacement. */
 internal class BackgroundReceiving(private val context: Context,private val authenticated: ()->Boolean,private val retain: (Boolean)->Unit) {
     private val prefs=context.getSharedPreferences("background-receiving",Context.MODE_PRIVATE)
     private val mutable=MutableStateFlow(BackgroundReceiveState(enabled=prefs.getBoolean("enabled",false)))

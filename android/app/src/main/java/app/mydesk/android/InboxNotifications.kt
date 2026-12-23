@@ -19,6 +19,12 @@ class InboxNotifications(private val context: Context,private val store: NativeS
 
     suspend fun sync(snapshot: JsonObject,client: MyDeskApi?=null)=lock.withLock {
         val inbox=snapshot.obj("inbox")
+        val archived=archivedNotices(inbox)
+        if(archived.isNotEmpty()) {
+            manager.activeNotifications.forEach { note->
+                if(note.id==2 && note.tag?.removePrefix("inbox:") in archived) manager.cancel(note.tag,2)
+            }
+        }
         val latest=inbox["latest_seq"]?.jsonPrimitive?.longOrNull ?: return@withLock
         val previous=store.delivered(CURSOR)?.toLongOrNull()
         if(previous==null) {
@@ -28,7 +34,12 @@ class InboxNotifications(private val context: Context,private val store: NativeS
         }
         if(latest<=previous)return@withLock
         val messages=mutableListOf<JsonObject>()
-        if(client==null) messages+=inbox.rows("recent")
+        val recent=inbox.rows("recent")
+        // The live snapshot includes previews for the three latest messages.
+        // Skip a second HTTP fetch only when every sequence number is present.
+        val covered=latest-previous in 1L..recent.size.toLong() &&
+            (previous+1..latest).all { seq -> recent.any { it.text("seq").toLongOrNull()==seq } }
+        if(client==null || covered) messages+=recent
         else {
             var before: Long?=null
             while(true) {
@@ -46,6 +57,7 @@ class InboxNotifications(private val context: Context,private val store: NativeS
         store.cacheInbox(fresh)
         val reads=store.inboxPending().map {deskJson.parseToJsonElement(it.json).jsonObject}
         for(row in fresh) {
+            if(row.text("id") in archived) continue
             if(row["read_at"]?.jsonPrimitive?.contentOrNull!=null || reads.any {inboxReadMatches(row,it)})continue
             display(row.text("id"),"${row.text("source_name")} · ${row.text("title")}",row.text("body",row.text("summary","")))
         }
@@ -53,6 +65,7 @@ class InboxNotifications(private val context: Context,private val store: NativeS
     }
 
     suspend fun receive(message: PushMessage): String=lock.withLock {
+        if(store.delivered("archived:"+message.reference)=="yes")return@withLock "received"
         val cached=store.inboxMessage(message.reference)
         if(cached?.get("read_at")?.jsonPrimitive?.contentOrNull!=null)return@withLock "received"
         val pending=store.inboxPending().map {deskJson.parseToJsonElement(it.json).jsonObject}
@@ -77,6 +90,7 @@ class InboxNotifications(private val context: Context,private val store: NativeS
                 .setContentIntent(open).setAutoCancel(true).setOnlyAlertOnce(true)
                 .setVisibility(Notification.VISIBILITY_PRIVATE).setCategory(Notification.CATEGORY_MESSAGE).build()
             manager.notify("inbox:$id",2,notification)
+            ReminderDiagnostics.event("inbox_notify_requested")
             "display_requested"
         }
         store.markDelivered(receipt,phase)

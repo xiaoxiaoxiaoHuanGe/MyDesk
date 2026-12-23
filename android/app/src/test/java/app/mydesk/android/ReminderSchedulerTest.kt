@@ -14,6 +14,29 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[32],application=android.app.Application::class)
 class ReminderSchedulerTest {
+    @Test fun refreshJustBeforeDeadlineCannotPostponeIt() {
+        assertEquals(10000L,alarmDeadline(10000L,9945L))
+        assertEquals(10000L,alarmDeadline(10000L,9000L))
+    }
+
+    @Test fun dueSnapshotDeliversWithoutActivityOrAlarmCallback()=runBlocking {
+        val context=RuntimeEnvironment.getApplication()
+        val manager=context.getSystemService(NotificationManager::class.java)
+        shadowOf(manager).setNotificationsEnabled(true)
+        val store=NativeStore(context,memory=true)
+        try {
+            val scheduler=ReminderScheduler(context,store)
+            val repo=DeskRepository(context,store,{null},{"test"},scheduler)
+            val raw="""{"reminders":[{"id":"due","title":"验收","remind_at":"2020-01-01T00:00:00Z","revision":"one","status":"pending"}]}"""
+            repo.snapshot(raw)
+            assertEquals("one",store.delivered("due"))
+            assertEquals(1,shadowOf(manager).allNotifications.size)
+            manager.cancel("due",1)
+            repo.snapshot(raw)
+            assertTrue(shadowOf(manager).allNotifications.isEmpty())
+        } finally {store.close()}
+    }
+
     @Test fun unchangedSnapshotPreservesTheExistingAlarmReservation()=runBlocking {
         val context=RuntimeEnvironment.getApplication()
         val manager=context.getSystemService(AlarmManager::class.java)

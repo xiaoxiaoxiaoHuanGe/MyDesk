@@ -1,0 +1,28 @@
+/opt/1panel/www/sites/*/log/access.log {
+    daily
+    rotate 7
+    maxage 7
+    missingok
+    notifempty
+    compress
+    delaycompress
+    create 0640 root root
+    sharedscripts
+    postrotate
+        /usr/bin/docker exec openresty /usr/local/openresty/nginx/sbin/nginx -s reopen
+    endscript
+}
+/opt/1panel/www/sites/*/log/error.log {
+    daily
+    rotate 14
+    maxage 14
+    missingok
+    notifempty
+    compress
+    delaycompress
+    create 0640 root root
+    sharedscripts
+    postrotate
+        /usr/bin/docker exec openresty /usr/local/openresty/nginx/sbin/nginx -s reopen
+    endscript
+}

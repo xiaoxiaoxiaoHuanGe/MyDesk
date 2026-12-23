@@ -1,0 +1,20 @@
+[Unit]
+Description=MyAgent outbound read-only monitor
+After=network-online.target
+
+[Service]
+User=myagent-node
+Group=myagent-node
+ExecStart=/usr/bin/python2.7 -EsB /opt/myagent/node.py
+UMask=0077
+Restart=always
+RestartSec=10s
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+NoNewPrivileges=true
+CapabilityBoundingSet=
+MemoryLimit=96M
+
+[Install]
+WantedBy=multi-user.target

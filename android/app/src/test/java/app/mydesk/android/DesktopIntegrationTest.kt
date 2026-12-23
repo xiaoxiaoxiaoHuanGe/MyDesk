@@ -26,6 +26,32 @@ class DesktopIntegrationTest {
          "inbox":{"unread":3}}
     """).jsonObject
 
+    @Test fun dashboardCardsHideSensitiveContentAndSignOut() {
+        val state=HomeState(ready=true,authenticated=true,snapshot=deskJson.parseToJsonElement("""
+        {"inbox":{"recent":[{"id":"abc","title":"登录验证码 389012","body":"private","source_name":"通知"}]},
+        "attention":[{"title":"备份失败","kind":"server","id":"host"}]}
+        """).jsonObject)
+        val cards=desktopCards(state,Instant.now())
+        assertTrue(cards.pending.single().title.contains("备份失败"))
+        assertFalse(cards.messages.toString().contains("389012"))
+        assertFalse(cards.messages.toString().contains("private"))
+        assertTrue(desktopCards(state.copy(authenticated=false),Instant.now()).messages.isEmpty())
+        val ctx=RuntimeEnvironment.getApplication()
+        listOf(PendingSmall::class.java,PendingLarge::class.java,MessagesSmall::class.java,MessagesLarge::class.java,AgentWidget::class.java).forEach {
+            assertNotNull(cardViews(ctx,it,cards).apply(ctx,FrameLayout(ctx)))
+        }
+    }
+
+    @Test fun widgetUsesSystemClockInsteadOfIpTimestamp() {
+        val context=RuntimeEnvironment.getApplication()
+        val model=widgetSummary(HomeState(snapshot=sample,authenticated=true,ready=true),Instant.now())
+        val view=widgetViews(context,model,WidgetIp("example",Instant.EPOCH)).apply(context,FrameLayout(context))
+        val clock=view.findViewById<TextView>(R.id.widget_time)
+        assertTrue(clock is android.widget.TextClock)
+        assertEquals("HH:mm",(clock as android.widget.TextClock).format24Hour.toString())
+        assertEquals("h:mm",clock.format12Hour.toString())
+    }
+
     @Test fun widgetTracksLocalReceiptsAndHidesItsContentsAtLogout() {
         val mail=sample.obj("feeds").obj("mail").obj("data").rows("accounts").first().rows("items").first()
         val state=HomeState(snapshot=sample,authenticated=true,ready=true,seenMessages=setOf(mailSeenKey(mail)))

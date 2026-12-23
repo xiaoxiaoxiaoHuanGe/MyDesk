@@ -60,7 +60,7 @@ private fun JsonObject.serverSampleFailed()=text("retrying")=="true" || text("er
     DeskStateBadge(label,if(agent) state=="down" else server.serverSampleFailed() || state=="down" || state=="unknown")
 }
 
-@Composable internal fun ServerCard(snapshot: JsonObject,zone: String) {
+@Composable internal fun ServerCard(snapshot: JsonObject,zone: String,ask: ((String)->Unit)? = null) {
     val feed=snapshot.obj("feeds").obj("servers")
     val data=feed.obj("data")
     val servers=data.rows("items")
@@ -105,13 +105,13 @@ private fun JsonObject.serverSampleFailed()=text("retrying")=="true" || text("er
     }
     selectedId?.let {id ->
         val current=servers.firstOrNull {it.text("id")==id}
-        if(current!=null) ServerDetail(current,zone) {selectedId=null}
+        if(current!=null) ServerDetail(current,zone,ask) {selectedId=null}
         else LaunchedEffect(id) {selectedId=null}
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable internal fun ServerDetail(server: JsonObject,zone: String="Asia/Shanghai",onClose: ()->Unit) {
+@Composable internal fun ServerDetail(server: JsonObject,zone: String="Asia/Shanghai",ask: ((String)->Unit)? = null,onClose: ()->Unit) {
     val agent=server.text("provider")=="agent"
     val hostMetrics=agent || server.text("provider")=="local"
     val failed=server.serverSampleFailed()
@@ -135,6 +135,9 @@ private fun JsonObject.serverSampleFailed()=text("retrying")=="true" || text("er
                     if(agent) AgentLastReport(server,zone)
                     else if(failed) Text(if(updated.isBlank()) "尚未成功采集" else "上次成功采集 ${date(updated,zone)}",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+            }
+            if (ask != null) DeskOutlinedButton({ onClose(); ask(serverQuestion(server.text("name"))) }, Modifier.fillMaxWidth()) {
+                Text("询问 MyAgent")
             }
             if(failed && updated.isBlank()) return@Column
             Text(if(agent && failed) "资源占用 · 上次上报" else "资源占用",style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.onSurfaceVariant)

@@ -13,7 +13,7 @@ from .domain import stamp
 from .runtime import now_utc
 
 
-DEFAULTS = dict(base_url='https://api.openai.com/v1', model='gpt-4.1-mini',
+DEFAULTS = dict(base_url='https://api.openai.com/v1', model='gpt-6.2-sol',
                 proxy='http://127.0.0.1:17891')
 
 
@@ -95,6 +95,8 @@ class AssistantStore:
                          steps=answer.get('steps',False))
             if row is rows[0] and answer.get('confirm_id'):
                 reply['confirm_id'] = answer['confirm_id']
+            for key in ('evidence','operation_id','provider','report','trace','engine','usage','model','effort','images','elapsed_ms','outcome'):
+                if answer.get(key):reply[key]=answer[key]
             messages.append(reply)
         return dict(session_id=session_id,messages=messages)
 

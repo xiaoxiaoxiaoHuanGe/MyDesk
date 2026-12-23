@@ -1,0 +1,17 @@
+[Unit]
+Description=MyAgent verified SQLite backups
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -IB /opt/myagent/backup.py
+PrivateNetwork=true
+PrivateTmp=true
+ProtectHome=true
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/opt/myagent/backups /opt/myagent/state
+UMask=0077
+MemoryMax=128M
+Nice=15
+CPUQuota=25%
+TimeoutStartSec=10min

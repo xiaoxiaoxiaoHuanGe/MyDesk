@@ -24,6 +24,22 @@ class DailyQuoteTests(unittest.IsolatedAsyncioTestCase):
         await self.session.close();self.tmp.cleanup()
     def supported(self):
         self.assertTrue(hasattr(self.runtime,'refresh_quote'),'Daily quote caching is missing')
+    async def test_preloaded_verse_changes_only_on_commit(self):
+        with patch('mydesk.runtime.next_quote',AsyncMock(return_value=QUOTE)) as source:
+            candidate=await self.runtime.command('quote/preview',{},NOW)
+            self.assertNotEqual((await self.runtime.snapshot(NOW))['daily_quote']['text'],QUOTE['text'])
+            selected=await self.runtime.command('quote/next',{'ticket':candidate['ticket'],'text':'untrusted'},NOW)
+            self.assertNotIn('ticket',selected)
+            self.assertEqual(selected['text'],QUOTE['text'])
+            self.assertEqual(source.await_count,1)
+            self.assertEqual((await self.runtime.snapshot(NOW))['daily_quote']['text'],selected['text'])
+
+    async def test_invalid_ticket_uses_fresh_source(self):
+        with patch('mydesk.runtime.next_quote',AsyncMock(return_value=QUOTE)) as source:
+            selected=await self.runtime.command('quote/next',{'ticket':'old','text':'untrusted'},NOW)
+            self.assertEqual(selected['text'],QUOTE['text'])
+            source.assert_awaited_once()
+
     async def test_one_quote_per_local_day_survives_restart_and_manual_sync(self):
         self.supported()
         with patch('mydesk.runtime.poll_quote',AsyncMock(return_value=QUOTE)) as fetch:

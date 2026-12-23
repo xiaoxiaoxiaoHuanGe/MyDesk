@@ -280,13 +280,17 @@ class StepPlans:
             self._write(db,run)
         return job
 
-    def manual(self, steps, now, config):
+    def manual(self, steps, now, config, standalone=False):
         validate_steps(steps)
         with self.desk.connect() as db:
             db.execute('BEGIN IMMEDIATE')
+            run=self._latest(db)
+            # Check inside the same transaction as job creation. A one-off must
+            # never attach to a waiting round or silently change the next step.
+            if standalone and run and run['status'] in LIVE:
+                raise ValueError('已有步数计划尚未结束，本次未提交。请等计划完成或先终止本轮。')
             if self._active_job(db):raise ValueError('已有步数任务正在执行，请等待完成')
             if steps < self._floor(db,now,config):raise ValueError('不能低于本日已确认成功提交值')
-            run=self._latest(db)
             if run and run['status'] in LIVE and run.get('schedule'):
                 raise ValueError('请先完成或终止当前定时步数计划')
             if run and run['status'] in LIVE and run['status']!='waiting':raise ValueError('请先处理或终止暂停的渐进任务')

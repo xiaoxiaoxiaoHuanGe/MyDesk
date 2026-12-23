@@ -1,0 +1,30 @@
+[Unit]
+Description=MyAgent single-use approved operations
+After=docker.service network-online.target
+Requires=docker.service
+[Service]
+Type=simple
+EnvironmentFile=-/etc/myagent/dnspod.env
+ExecStart=/usr/bin/python3 -IB /opt/myagent-ops/host_ops.py
+User=root
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=-/etc/update-motd.d/50-motd-news
+ProtectHome=true
+ReadWritePaths=/opt/myagent-ops/run /opt/myagent-ops/state /opt/myagent-ops/relay /opt/1panel/www/conf.d
+ReadWritePaths=-/opt/1panel/www/myagent-tls -/opt/1panel/apps/openresty/openresty/root/.well-known/acme-challenge -/etc/letsencrypt -/var/lib/letsencrypt -/var/log/letsencrypt
+InaccessiblePaths=/opt/mydesk/data /opt/myagent/state
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+PrivateDevices=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_READ_SEARCH
+UMask=0077
+TasksMax=80
+MemoryMax=384M
+[Install]
+WantedBy=multi-user.target

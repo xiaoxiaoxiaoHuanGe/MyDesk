@@ -117,7 +117,7 @@ internal fun AssistantSettingsSheet(graph: AppGraph, onClose: () -> Unit) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("使用服务器代理", style = MaterialTheme.typography.titleSmall)
-                        if (config.proxy.isNotEmpty()) Text(config.proxy, style = MaterialTheme.typography.bodySmall,
+                        if (config.proxy.isNotEmpty()) Text("OpenAI 使用独立线路，自动检测及切换", style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Switch(checked = config.proxy.isNotEmpty(), enabled = !busy, onCheckedChange = { enabled ->
@@ -125,7 +125,7 @@ internal fun AssistantSettingsSheet(graph: AppGraph, onClose: () -> Unit) {
                         clearFeedback()
                     })
                 }
-                Text("语音通过所选 API 转写。助手自动记忆使用偏好，按需读取邮件正文。替换正在执行的步数计划前会询问你。",
+                Text("这里配置主模型和语音转写。打开 MyAgent，点左上角模型名可配置 DeepSeek 或手动切换。",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 val valid = !busy && credentials && config.model.isNotBlank()
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp),

@@ -18,6 +18,29 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk=[32],application=Application::class)
 class RealtimeConnectionTest {
+    @Test fun silentSocketRecoversWithoutReopeningActivity()=runBlocking {
+        val server=MockWebServer()
+        val opens=Channel<WebSocket>(Channel.UNLIMITED)
+        server.dispatcher=object: okhttp3.mockwebserver.Dispatcher(){
+            override fun dispatch(request:RecordedRequest)=MockResponse().withWebSocketUpgrade(object:WebSocketListener(){
+                override fun onOpen(webSocket:WebSocket,response:Response){opens.trySend(webSocket)}
+            })
+        }
+        server.start()
+        val scope=CoroutineScope(SupervisorJob()+Dispatchers.IO)
+        val http=OkHttpClient()
+        val api=MyDeskApi(server.url("/").toString().trimEnd('/'),object:SessionVault {override var cookie="x";override var csrf="x"},http)
+        val syncs=java.util.concurrent.atomic.AtomicInteger()
+        val c=RealtimeConnection(scope,http,{api},{syncs.incrementAndGet();true},{},{},idleMs=800L)
+        try {
+            c.background(true)
+            val first=withTimeout(5000) { opens.receive() }
+            val second=withTimeout(6500) { opens.receive() }
+            assertNotSame(first,second)
+            assertTrue(syncs.get()>=2)
+        } finally {c.clear();scope.coroutineContext[Job]!!.cancelAndJoin();http.dispatcher.executorService.shutdown();http.connectionPool.evictAll();server.shutdown()}
+    }
+
     @Test fun malformedSnapshotDoesNotPermanentlyStopBackgroundReception()=runBlocking {
         val server=MockWebServer();val sockets=Channel<WebSocket>(Channel.UNLIMITED)
         server.dispatcher=object: okhttp3.mockwebserver.Dispatcher() {

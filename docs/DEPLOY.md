@@ -1,5 +1,7 @@
 # 部署 MyDesk
 
+使用 MyAgent 从 GitHub 发布新项目时，可接入 [DNSPod 和 HTTPS 部署指南](../deploy/myagent/DNSPOD.md)。指南包括 CAM 最小权限模板、服务器隐藏输入命令、解析验收和证书续期步骤。
+
 已有服务器的日常更新可使用 [GitHub Actions 一键部署](GITHUB_DEPLOY.md)：首次配置专用部署密钥，此后在 GitHub 点一次运行即可完成测试、备份、更新和健康检查。
 
 后端面向个人单账号使用。推荐 Linux、Docker Compose、自己的 HTTPS 域名和反向代理。

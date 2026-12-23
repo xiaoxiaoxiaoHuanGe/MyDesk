@@ -1,0 +1,10 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/agent_widget" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/widget_background" android:gravity="center_vertical" android:paddingHorizontal="8dp">
+    <TextView android:id="@+id/agent_write" android:layout_width="0dp" android:layout_weight="1"
+        android:layout_height="match_parent" android:text="MyAgent" android:gravity="center"
+        android:contentDescription="打开 MyAgent 对话" android:textSize="15sp" android:textStyle="bold"
+        android:maxLines="1" android:textColor="#34475B"/>
+    <ImageView android:id="@+id/agent_speak" android:layout_width="44dp" android:layout_height="44dp"
+        android:padding="5dp" android:src="@drawable/shortcut_voice" android:contentDescription="MyAgent 语音输入"/>
+</LinearLayout>

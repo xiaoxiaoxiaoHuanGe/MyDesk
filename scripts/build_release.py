@@ -17,6 +17,8 @@ def build(output):
         files.extend(path for path in (ROOT/folder).glob('*') if path.is_file() and path.suffix in extensions and not path.name.startswith(('ha_','start_local_ha','browser_check_ha','dev_server')))
     files.extend(ROOT/'deploy'/name for name in ['Dockerfile','compose.yaml','compose.local.yaml','compose.phone.yaml','compose.server.yaml','mydesk-ping.conf','.env.example','openresty-location.conf'])
     android=ROOT/'android'
+    files.extend(ROOT/'deploy'/'myagent'/name for name in ('dnspod-policy.json','dnspod.requirements.txt','dns_install.sh','myagent-repair.path'))
+    files.extend(path for path in (ROOT/'deploy'/'myagent').glob('*') if path.is_file() and path.suffix in {'.py','.service','.timer','.yaml','.md','.dsh','.rotate','.native','.socket'})
     for path in android.rglob('*'):
         relative=path.relative_to(android)
         if not path.is_file() or any(part in {'.gradle','.kotlin','.local','build'} for part in relative.parts):continue

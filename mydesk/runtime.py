@@ -38,6 +38,8 @@ class Runtime:
         self.last_mail_poll = None
         self.mail_detail_limit = asyncio.Semaphore(2)
         self.quote_lock=asyncio.Lock()
+        self.quote_prefetch_lock=asyncio.Lock()
+        self.quote_previews={}
         self.configure_checkins()
         self.inbox = Inbox(desk)
         self.agents = AgentStore(desk)
@@ -68,7 +70,7 @@ class Runtime:
     def configure_checkins(self):
         tasks=self.config.get('github_tasks',{})
         self.last_github_poll = None
-        self.checkins=CheckinPoller(self.session,tasks) if any(task.get('enabled',True) for task in tasks.values()) else None
+        self.checkins=CheckinPoller(self.session,tasks,self.desk) if any(task.get('enabled',True) for task in tasks.values()) else None
 
     async def db(self, method, *args, **kwargs):
         if kwargs:
@@ -98,6 +100,9 @@ class Runtime:
             legacy_event=legacy_binding(key,spec) and re.fullmatch(re.escape('github.'+key)+r'\.\d+\.\d+\.(?:completed|pending_details|in_progress|queued|waiting|requested)',event_id)
             if event_id and not event_id.startswith(prefix) and not legacy_event:
                 task=dict(task_id=task['task_id'],task_name=spec['name'],status='unknown',message='尚未收到此工作流的执行结果',timestamp=None)
+            verified=getattr(self,'agent_verified',{}).get(event_id.rsplit('.',1)[0]+'.')
+            if verified and event_id.startswith(prefix) and task['status'] in ('success','unknown') and spec.get('adapter')=='workflow':
+                task.update(status='success',message=verified)
             task['task_name']=spec['name']
             task['checkin']=spec.get('adapter') in ('52fzwg','glados') or '签到' in spec['name'] or 'checkin' in spec.get('workflow','').lower()
             tasks.append(task)
@@ -147,6 +152,10 @@ class Runtime:
         elif state.get('wxstep') and state['wxstep']['status'] in ('failed','tracking_error'):
             state['attention'].append(dict(kind='steps',id=state['wxstep']['id'],title='微信步数提交',message=state['wxstep']['message']))
         state['attention']=actionable_attention(state)
+        for event in getattr(self,'agent_attention',[]):
+            state['attention'].append(dict(kind='myagent',id=event['id'],title=event['title'],
+                message=event['status']+' · '+event['detail'][:120],priority=3,
+                destination={'type':'myagent','id':event['id']}))
         acknowledged=await self.steps_db('acknowledged')
         state['attention']=[item for item in state['attention'] if item.get('ack_token') not in acknowledged]
         return state
@@ -161,11 +170,32 @@ class Runtime:
         now = now or now_utc()
         if action == 'snapshot':
             return await self.snapshot(now)
+        if action == 'quote/preview':
+            # Fetch outside the commit lock. Store only a bounded set of server-issued candidates.
+            from uuid import uuid4
+            async with self.quote_prefetch_lock:
+                cache=await self.db('feed_data','daily_quote')
+                previous=cache.get('text','')
+                try:
+                    verse=await next_quote(self.session,previous)
+                except Exception:
+                    raise ValueError('一言预取失败') from None
+                ticket=uuid4().hex
+                self.quote_previews={k:v for k,v in self.quote_previews.items() if v[0]>now}
+                while len(self.quote_previews)>=24:
+                    self.quote_previews.pop(next(iter(self.quote_previews)))
+                self.quote_previews[ticket]=(now+timedelta(minutes=45),verse)
+                return dict(verse,ticket=ticket)
         if action == 'quote/next':
             async with self.quote_lock:
                 cache = await self.db('feed_data','daily_quote')
                 try:
-                    result = await next_quote(self.session,cache.get('text',''))
+                    ticket=payload.get('ticket')
+                    saved=self.quote_previews.pop(ticket,None) if isinstance(ticket,str) else None
+                    if saved and saved[0]>now and saved[1]['text']!=cache.get('text'):
+                        result=saved[1]
+                    else:
+                        result = await next_quote(self.session,cache.get('text',''))
                 except Exception:
                     raise ValueError('一言暂时无法更新，请稍后再试') from None
                 today = now.astimezone(ZoneInfo(self.config.get('timezone','Asia/Shanghai'))).date()
@@ -247,7 +277,9 @@ class Runtime:
             return dict(connected=True,message='工作流连接成功，所选分支尚无执行记录；请核对分支并在 GitHub 运行一次' if not runs.get('workflow_runs') else '连接成功，可以同步此工作流的执行结果')
         if action == 'reminder/create':
             when = parse_time(payload.get('time', ''), self.config.get('timezone', 'Asia/Shanghai'), now)
-            result = await self.db('create_reminder', payload.get('title'), when, now, repeat=payload.get('repeat'))
+            result = await self.db('create_reminder', payload.get('title'), when, now, repeat=payload.get('repeat'),nag_minutes=payload.get('nag_minutes',0))
+        elif action=='reminder/nag':
+            result=await self.db('set_nag',payload.get('id'),payload.get('revision'),payload.get('minutes'),now)
         elif action == 'reminder/repeat':
             result = await self.db('update_reminder_repeat', payload.get('id'), payload.get('revision'), payload.get('repeat'), now)
         elif action == 'reminder/action':
@@ -257,7 +289,7 @@ class Runtime:
             if not self.github:
                 raise ValueError('请先在服务器配置 GitHub 仓库和 Token')
             validate_steps(payload.get('steps'))
-            result = await self.steps_db('manual',payload['steps'],now,self.config)
+            result = await self.steps_db('manual',payload['steps'],now,self.config,payload.get('standalone') is True)
             await self.dispatch_steps(result)
             result = (await self.snapshot(now))['wxstep']
         elif action == 'wxstep/release':

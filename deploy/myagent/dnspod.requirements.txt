@@ -1,0 +1,4 @@
+tencentcloud-sdk-python-common==3.1.230
+tencentcloud-sdk-python-dnspod==3.1.224
+tencentcloud-sdk-python-sts==3.0.1459
+dnspython==2.9.2

@@ -1,0 +1,10 @@
+[Unit]
+Description=Apply a verified MyAgent kdump decision
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python2.7 -EsB /opt/myagent/repair_la.py
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+TimeoutStartSec=90
+UMask=0077

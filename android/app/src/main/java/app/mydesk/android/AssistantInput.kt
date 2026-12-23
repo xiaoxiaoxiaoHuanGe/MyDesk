@@ -10,7 +10,7 @@ internal const val AssistantProxy = "http://127.0.0.1:17891"
 
 internal data class AssistantConfig(
     val baseUrl: String = "https://api.openai.com/v1",
-    val model: String = "",
+    val model: String = "gpt-6.2-sol",
     val proxy: String = AssistantProxy,
     val configured: Boolean = false
 ) {

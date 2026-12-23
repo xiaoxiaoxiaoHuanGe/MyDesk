@@ -133,6 +133,8 @@ class MainActivity: ComponentActivity() {
     var appearance by rememberSaveable {mutableStateOf(false)}
     var assistantSettings by rememberSaveable {mutableStateOf(false)}
     var assistant by rememberSaveable {mutableStateOf(false)}
+    var assistantQuestion by remember { mutableStateOf("") }
+    var operationId by rememberSaveable { mutableStateOf("") }
     var voice by rememberSaveable {mutableStateOf(false)}
     var showSteps by rememberSaveable {mutableStateOf(false)}
     var newReminder by rememberSaveable {mutableStateOf(false)}
@@ -168,6 +170,24 @@ class MainActivity: ComponentActivity() {
     var logout by remember { mutableStateOf(false) }
     val snapshot=state.snapshot ?: buildJsonObject { }
     val timezone=snapshot.text("timezone","Asia/Shanghai")
+    fun askAgent(question: String) {
+        businessDetail = null
+        voice = false
+        assistantQuestion = question
+        assistant = true
+    }
+    fun openManagement(id: String) {
+        businessDetail = null
+        assistant = false
+        voice = false
+        assistantQuestion = ""
+        showSettings = false
+        showSteps = false
+        history = false
+        operationId = id
+        section = ManagementTitle
+        pageScope.launch { pagerState.scrollToPage(DeskPage.TOOLS) }
+    }
     val feed=remember(state.snapshot) {workbenchFeed(snapshot)}
     val mailData=snapshot.obj("feeds").obj("mail").obj("data")
     val accounts=mailData.rows("accounts")
@@ -209,6 +229,7 @@ class MainActivity: ComponentActivity() {
         closeSecondary()
         newReminder=false
         assistant=false
+        assistantQuestion=""
         assistantSettings=false
         appearance=false
         inboxOpen=false
@@ -218,7 +239,7 @@ class MainActivity: ComponentActivity() {
         showIp=false
         val target=NotificationNavigation.target(intent,snapshot)
         val page=when {
-            shortcut=="new_reminder" -> DeskPage.REMINDERS
+            shortcut=="new_reminder" || shortcut=="reminders" -> DeskPage.REMINDERS
             shortcut=="steps" -> DeskPage.TOOLS
             shortcut!=null -> DeskPage.WORKBENCH
             target.section==NotificationSection.REMINDERS -> DeskPage.REMINDERS
@@ -234,6 +255,7 @@ class MainActivity: ComponentActivity() {
         mailbox=""
         if(shortcut!=null) {
             when(shortcut) {
+                "agent"->{voice=false;assistant=true}
                 "voice"->{voice=isTrustedVoiceShortcut(graph.context,intent);assistant=true}
                 "ip"->showIp=true
                 "steps"->openSteps()
@@ -281,7 +303,9 @@ class MainActivity: ComponentActivity() {
     }
     if(appearance) DeskAppearanceSheet(graph,state) {appearance=false}
     if(assistantSettings) AssistantSettingsSheet(graph) {assistantSettings=false}
-    if(assistant) AssistantSheet(graph,localIp,voice,onOpenSteps={assistant=false;openSteps()}) {assistant=false;voice=false}
+    if(assistant) AssistantSheet(graph,localIp,voice, question = assistantQuestion,
+        onQuestionHandled = { assistantQuestion = "" }, onOperation = ::openManagement,
+        onOpenSteps={assistant=false;openSteps()}) {assistant=false;voice=false;assistantQuestion=""}
     if(showIp) DeskModalSheet({showIp=false}) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal=16.dp,vertical=12.dp)) {
             LocalIpCard(localIp,timezone,refreshIp)
@@ -368,6 +392,13 @@ class MainActivity: ComponentActivity() {
                 if(showSteps) {
                     StepsPage(snapshot,"steps" in state.operations,"",stepsSection,{stepsSection=it},command,
                         graph::loadStepHistory,open,navigationKey=stepsNavigation,showTitle=false)
+                } else if (!history && section == ManagementTitle) {
+                    val session = graph.assistantSession()
+                    if (session != null) key(session) {
+                        AgentManagementPage(timezone, operationId, ::askAgent, open) {
+                            graph.assistantCall(session, "manage", it)
+                        }
+                    }
                 } else {
                     val detailList=key(section) {rememberLazyListState()}
                     LazyColumn(Modifier.fillMaxSize(),state=when {
@@ -382,8 +413,15 @@ class MainActivity: ComponentActivity() {
                             items(historyState.rows,key={it.text("id")}) { row -> DeskCard(row.text("task_name")) { Text(status(row.text("status"))); Text(row.text("message")); Text(date(row.text("timestamp"),timezone),style=MaterialTheme.typography.bodySmall) } }
                             if(historyState.hasMore) item { TextButton(historyModel::loadMore,enabled=!historyState.busy) { Text("加载更早记录") } }
                         } else when(section) {
-                          "自动任务"->item {WorkbenchTaskCard(snapshot.rows("tasks"),timezone,{businessDetail=NotificationSection.TASKS to it},{historyTask=null;history=true})}
-                          "服务器"->item {ServerCard(snapshot,timezone)}
+                          "自动任务"->{
+                              item { WorkbenchTaskCard(snapshot.rows("tasks"),timezone,{businessDetail=NotificationSection.TASKS to it},{historyTask=null;history=true}) }
+                              item { DeskOutlinedButton({ askAgent("今天的自动任务和签到有哪些异常？请区分业务结果和通知状态。") }, Modifier.fillMaxWidth()) { Text("询问 MyAgent") } }
+                              item { WorkbenchLink(ManagementTitle, "签到重试、授权与处置记录") { openManagement("") } }
+                          }
+                          "服务器"->{
+                              item { ServerCard(snapshot,timezone,::askAgent) }
+                              item { AgentServerInsights(graph, timezone, ::askAgent, ::openManagement) }
+                          }
                           "网络监控"->item {NetworkCard(snapshot,timezone)}
                           "账号与设备"->item { AccountSettingsCard(state.server,state.deviceName,settingsState.busy || "account" in state.operations,state.syncing,
                                 sync={graph.perform("sync/all") {graph.syncAll();settingsModel.reload().join()}},logout={logout=true},
@@ -416,7 +454,7 @@ class MainActivity: ComponentActivity() {
             userScrollEnabled=businessDetail==null && detailReminder==null && attentionDestination==null && !logout) {page->
             Column(Modifier.fillMaxSize()) {
                 val workbench=page==DeskPage.WORKBENCH
-                val daily=snapshot.obj("daily_quote")
+                val daily=state.previewVerse ?: snapshot.obj("daily_quote")
                 val credit=listOf(daily.text("author",""),daily.text("source",""),"一言").filter {it.isNotBlank()}.distinct().joinToString(" · ")
                 val itemGap=if(workbench) 8.dp else 14.dp
                 LazyColumn(Modifier.fillMaxSize(),state=listStates[page],
@@ -425,7 +463,7 @@ class MainActivity: ComponentActivity() {
                     item(key="header") {
                         if(workbench) DeskHeader("MyDesk",daily.text("text","").ifBlank {"把今天的事情，安静地安排好。"},
                             quoteCredit=if(daily.text("date","").isBlank() && daily.text("url","").isBlank()) "" else credit,
-                            onQuoteClick={command("quote/next",buildJsonObject {})},quoteBusy="quote/next" in state.operations,
+                            onQuoteClick=graph::nextVerse,quoteBusy="quote/next" in state.operations,
                             footer={
                                 IpSummary(localIp,refreshIp) {showIp=true}
                             })
@@ -471,6 +509,7 @@ class MainActivity: ComponentActivity() {
                                                 "task"->fresh.rows("tasks").firstOrNull {it.text("task_id")==id}?.let {businessDetail=NotificationSection.TASKS to it}
                                                 "server"->fresh.obj("feeds").obj("servers").obj("data").rows("items").firstOrNull {it.text("id")==id}?.let {businessDetail=NotificationSection.SERVERS to it}
                                                 "steps"->openSteps()
+                                                "myagent"->openManagement(id)
                                                 else->{attentionDestination=d;if(d.text("type")=="settings") settingsModel.reload()}
                                             }
                                         }
@@ -522,6 +561,7 @@ class MainActivity: ComponentActivity() {
                             item {WorkbenchLink("服务器",if(servers.isEmpty()) "查看监控" else "${servers.count {it.text("status")=="up"}} / ${servers.size} 台在线") {section="服务器"}}
                             item {WorkbenchLink("网络监控",when(network.text("online")) {"true"->"网络在线";"false"->"连接异常";else->"查看节点状态"}) {section="网络监控"}}
                             item {WorkbenchLink("本机 IP",localIp.preferredExit?.ip ?: "查看各线路出口") {showIp=true}}
+                            item { WorkbenchLink(ManagementTitle, "值守状态、自动处理权限与事件记录") { openManagement("") } }
                         }
                     }
                 }
@@ -549,8 +589,8 @@ class MainActivity: ComponentActivity() {
     }
     businessDetail?.let {(section,value) ->
         val current=if(section==NotificationSection.SERVERS) snapshot.obj("feeds").obj("servers").obj("data").rows("items").firstOrNull {it.text("id")==value.text("id")} else snapshot.rows("tasks").firstOrNull {it.text("task_id")==value.text("task_id")}
-        if(current!=null && section == NotificationSection.SERVERS) ServerDetail(current,timezone) {businessDetail=null}
-        else if(current!=null) TaskDetail(current,timezone,onClose={businessDetail=null},history={businessDetail=null;historyTask=current.text("task_id","");history=true})
+        if(current!=null && section == NotificationSection.SERVERS) ServerDetail(current,timezone,::askAgent) {businessDetail=null}
+        else if(current!=null) TaskDetail(current,timezone,onClose={businessDetail=null},history={businessDetail=null;historyTask=current.text("task_id","");history=true},ask=::askAgent)
         else LaunchedEffect(value) {businessDetail=null;focusMessage="该事项已移除，已更新列表"}
     }
     detailReminder?.let {reminder->

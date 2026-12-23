@@ -1,0 +1,6 @@
+[Unit]
+Description=Watch for approved MyAgent kdump decisions
+[Path]
+PathChanged=/var/lib/myagent-node/kdump.json
+[Install]
+WantedBy=multi-user.target

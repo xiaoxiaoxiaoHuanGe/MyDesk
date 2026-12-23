@@ -9,6 +9,8 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.net.ConnectivityManager
+import android.net.Network
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -16,6 +18,27 @@ import kotlinx.coroutines.flow.map
 class BackgroundReceiveService: Service() {
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
     private var watcher: Job?=null
+    private var deadlines:Job?=null
+    private var callback:ConnectivityManager.NetworkCallback?=null
+    private fun observeNetwork() {
+        if(callback!=null) return
+        val listener=object:ConnectivityManager.NetworkCallback() {
+            private var last:Network?=null
+            private var lost=false
+            override fun onLost(network: Network) {
+                if(network==last) lost=true
+            }
+            override fun onAvailable(network: Network) {
+                if(lost || (last!=null && last!=network)) graph.networkRestored()
+                last=network
+                lost=false
+            }
+        }
+        try {
+            getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(listener)
+            callback=listener
+        } catch (_:RuntimeException) {ReminderDiagnostics.event("network_watch_unavailable")}
+    }
     override fun onCreate() {
         super.onCreate()
         try {
@@ -31,6 +54,14 @@ class BackgroundReceiveService: Service() {
         scope.launch {
             graph.ready.await()
             if(!graph.backgroundReceiving.state.value.active && !graph.backgroundReceiving.attached()) {stopSelf();return@launch}
+            observeNetwork()
+            if(deadlines?.isActive!=true) deadlines=scope.launch(Dispatchers.IO) {
+                while(isActive && graph.state.value.authenticated) {
+                    try { graph.scheduler.followDeadlines() }
+                    catch(cancel:CancellationException) { throw cancel }
+                    catch(_:Exception) { ReminderDiagnostics.event("deadline_retry"); delay(5000) }
+                }
+            }
             if(watcher?.isActive!=true) watcher=scope.launch {
                 graph.state.map {it.authenticated to it.realtimeStatus}.distinctUntilChanged().collect {(authenticated,status)->
                     if(!authenticated || !graph.backgroundReceiving.state.value.enabled || !getSystemService(NotificationManager::class.java).areNotificationsEnabled()) {
@@ -42,6 +73,7 @@ class BackgroundReceiveService: Service() {
         return START_STICKY
     }
     override fun onDestroy() {
+        callback?.let { runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) } }
         scope.cancel()
         graph.backgroundReceiving.detached()
         stopForeground(STOP_FOREGROUND_REMOVE)
