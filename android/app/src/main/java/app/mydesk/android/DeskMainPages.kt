@@ -61,7 +61,7 @@ internal object DeskPage {
         else -> deskPanelBorder(skin)
     }
     val outer=if(glass) modifier.navigationBarsPadding().padding(horizontal=13.dp,vertical=7.dp)
-        .shadow(8.dp,dockShape) else modifier
+        .shadow(8.dp,dockShape) else modifier.navigationBarsPadding()
     Surface(modifier=outer.fillMaxWidth(),shape=dockShape,color=dockColor,border=dockBorder,tonalElevation=0.dp) {
         Row(Modifier.fillMaxWidth().height(66.dp).padding(horizontal=5.dp,vertical=4.dp),
             horizontalArrangement=Arrangement.spacedBy(2.dp),verticalAlignment=Alignment.CenterVertically) {

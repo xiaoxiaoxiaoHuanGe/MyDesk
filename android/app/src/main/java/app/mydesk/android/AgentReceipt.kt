@@ -1,6 +1,7 @@
 package app.mydesk.android
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
@@ -109,8 +110,8 @@ internal fun shortUsd(amount:Double):String = if(amount>0 && amount<.0001) "<$0.
                     }
                 }
                 Spacer(Modifier.weight(1f))
-                if(summary.isNotBlank()) Text(summary,style=MaterialTheme.typography.labelSmall,
-                    color=colors.onSurfaceVariant,maxLines=1)
+                if(summary.isNotBlank()) Text(summary,Modifier.clickable(enabled=usage!=null) {tokens=!tokens}.padding(horizontal=6.dp,vertical=8.dp),
+                    style=MaterialTheme.typography.labelSmall,color=colors.onSurfaceVariant,maxLines=1)
                 IconButton({clipboard.setText(AnnotatedString(line.text));copied=true},Modifier.size(34.dp)) {
                     if(copied) Icon(Icons.Default.Check,"已复制",Modifier.size(17.dp))
                     else Icon(painterResource(R.drawable.agent_copy),"复制正文",Modifier.size(17.dp))
