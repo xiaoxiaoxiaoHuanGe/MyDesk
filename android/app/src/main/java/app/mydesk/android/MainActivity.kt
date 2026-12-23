@@ -41,7 +41,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.animation.animateContentSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -829,7 +828,7 @@ internal fun status(value: String) = mapOf("pending" to "等待提醒","snoozed"
             Text("本机 IP",style=MaterialTheme.typography.labelMedium,color=colors.onSurface)
             Text(result?.ip ?: if(state.busy) "正在检测…" else "—",Modifier.weight(1f),
                 style=MaterialTheme.typography.bodySmall,color=colors.onSurface,maxLines=1)
-            Icon(Icons.Default.Wifi,null,Modifier.size(16.dp),tint=colors.onSurfaceVariant)
+            Text("Wi-Fi",style=MaterialTheme.typography.labelSmall,color=colors.onSurfaceVariant)
             Text(status,style=MaterialTheme.typography.labelSmall,color=colors.onSurface)
             IconButton(onClick=refresh,enabled=!state.busy,modifier=Modifier.size(34.dp)) {
                 Icon(Icons.Default.Refresh,"重新检测出口 IP",Modifier.size(17.dp),tint=colors.onSurface)
