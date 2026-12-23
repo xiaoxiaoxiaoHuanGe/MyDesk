@@ -37,9 +37,18 @@ class Approval(unittest.IsolatedAsyncioTestCase):
 
     def test_repair_host_service(self):
         from deploy.myagent import host_ops
-        with patch.object(host_ops,'run',return_value='failed\n203'):
+        # Cover both branches without relying on the runner's init system or /etc.
+        with patch.object(host_ops,'run',return_value='failed\n203'), \
+                patch.object(host_ops,'Path') as probe, \
+                patch.object(host_ops.repair_host,'proposal',return_value={'action':'motd','description':'203/EXEC'}) as proposal:
+            probe.return_value.exists.return_value=False
             info=host_ops.plan(intent('修复 motd-news.service'))
+            self.assertEqual(info['action'],'recover_unit')
             self.assertIn('203',info['description'])
+            proposal.assert_not_called()
+            probe.return_value.exists.return_value=True
+            self.assertEqual(host_ops.plan(intent('修复 motd-news.service'))['action'],'motd')
+            proposal.assert_called_once_with(host_ops.run)
         with self.assertRaises(ValueError):
             host_ops.plan(intent('修复 ssh.service'))
 
