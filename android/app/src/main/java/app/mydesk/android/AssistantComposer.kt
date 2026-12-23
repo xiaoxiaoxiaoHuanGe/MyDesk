@@ -16,6 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
@@ -35,6 +36,7 @@ internal fun AssistantComposer(
     voiceModifier: Modifier = Modifier
 ) {
     val colors = MaterialTheme.colorScheme
+    val skin=LocalDeskSkin.current
     val recording = recordingStatus != null
     val canSend = !busy && !recording && value.isNotBlank()
     val inputState = remember { MutableInteractionSource() }
@@ -44,11 +46,26 @@ internal fun AssistantComposer(
         focused -> colors.primary
         else -> colors.outlineVariant
     }
+    val shellShape=when(skin) {
+        "air" -> RoundedCornerShape(28.dp)
+        "iris" -> RoundedCornerShape(topStart=25.dp,topEnd=25.dp,bottomEnd=10.dp,bottomStart=25.dp)
+        "glass" -> RoundedCornerShape(16.dp)
+        "ink" -> RoundedCornerShape(14.dp)
+        else -> RoundedCornerShape(27.dp)
+    }
+    val shellColor=when(skin) {
+        "glass" -> Color(0xFF102B48).copy(alpha=.96f)
+        "ink" -> Color(0xFF15382F)
+        "iris" -> Color(0xFFF4EFFB)
+        "air" -> Color(0xFFF5FAFF)
+        else -> Color(0xFFFFFCF6)
+    }
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        color = colors.surfaceContainerLow,
-        shape = RoundedCornerShape(29.dp),
-        border = BorderStroke(1.dp, border)
+        color = shellColor,
+        shape = shellShape,
+        border = BorderStroke(if(skin=="glass") 1.2.dp else 1.dp,if(recording) colors.error else if(focused) colors.primary else border),
+        shadowElevation=if(skin=="glass") 7.dp else if(skin=="paper"||skin=="air") 2.dp else 0.dp
     ) {
         Row(
             Modifier.fillMaxWidth().padding(5.dp),
@@ -75,7 +92,13 @@ internal fun AssistantComposer(
             ) {
                 Box(
                     Modifier.size(44.dp).background(
-                        if (recording) colors.errorContainer else colors.secondaryContainer,
+                        if (recording) colors.errorContainer else when(skin) {
+                            "paper" -> Color(0xFFEADBC7)
+                            "air" -> Color(0xFFD8EDFF)
+                            "iris" -> Color(0xFFE4D8F5)
+                            "glass" -> Color(0xFF1C6089)
+                            else -> Color(0xFF285F4B)
+                        },
                         CircleShape
                     ),
                     contentAlignment = Alignment.Center
@@ -86,7 +109,13 @@ internal fun AssistantComposer(
                         Icon(
                             painterResource(R.drawable.shortcut_voice), contentDescription = null,
                             modifier = Modifier.size(22.dp),
-                            tint = colors.onSecondaryContainer.copy(alpha = if (busy) .38f else 1f)
+                            tint = when(skin) {
+                                "glass","ink" -> Color(0xFFBDEEFF)
+                                "paper" -> Color(0xFF765137)
+                                "air" -> Color(0xFF1677D2)
+                                "iris" -> Color(0xFF7547BD)
+                                else -> colors.onSecondaryContainer
+                            }.copy(alpha = if (busy) .38f else 1f)
                         )
                     }
                 }

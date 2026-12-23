@@ -1,7 +1,10 @@
 package app.mydesk.android
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -17,6 +20,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -178,12 +183,9 @@ private fun AssistantExamples(select: (String) -> Unit) {
         "邮件" to "总结一下最近的邮件",
         "签到" to "今天哪些自动签到失败了？"
     )
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        templates.forEach { (label, text) ->
-            Surface(onClick = { select(text) }, modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                color = MaterialTheme.colorScheme.secondaryContainer, shape = MaterialTheme.shapes.medium) {
-                Box(contentAlignment = Alignment.Center) { Text(label, style = MaterialTheme.typography.labelLarge) }
-            }
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+        templates.forEach { (label,text) ->
+            DeskThemeChip(label,false,{select(text)},Modifier.weight(1f))
         }
     }
 }
@@ -205,44 +207,111 @@ private fun AssistantHistory(
 private fun AssistantConversation(model: AssistantModel, recording: Boolean, onOperation: (String) -> Unit, openSteps: () -> Unit, modifier: Modifier) {
     val list = rememberLazyListState()
     val last = model.lines.lastIndex
+    val skin=LocalDeskSkin.current
+    val colors=MaterialTheme.colorScheme
+    val userColor=when(skin) {
+        "paper" -> Color(0xFF704A32)
+        "air" -> Color(0xFF69B4ED)
+        "iris" -> Color(0xFF9365D0)
+        "glass" -> Color(0xFF1D6D9E)
+        else -> Color(0xFF2F805B)
+    }
+    val assistantColor=when(skin) {
+        "paper" -> Color(0xFFFFFCF6)
+        "air" -> Color(0xFFE7F3FD)
+        "iris" -> Color(0xFFF2EDFA)
+        "glass" -> Color(0xFF122F4D)
+        else -> Color(0xFF173B31)
+    }
+    val userShape=when(skin) {
+        "air" -> RoundedCornerShape(topStart=22.dp,topEnd=22.dp,bottomStart=22.dp,bottomEnd=7.dp)
+        "iris" -> RoundedCornerShape(topStart=22.dp,topEnd=22.dp,bottomStart=7.dp,bottomEnd=22.dp)
+        "glass" -> RoundedCornerShape(15.dp)
+        "ink" -> RoundedCornerShape(13.dp)
+        else -> RoundedCornerShape(19.dp)
+    }
+    val assistantShape=when(skin) {
+        "air" -> RoundedCornerShape(topStart=22.dp,topEnd=22.dp,bottomStart=7.dp,bottomEnd=22.dp)
+        "iris" -> RoundedCornerShape(topStart=22.dp,topEnd=22.dp,bottomStart=22.dp,bottomEnd=7.dp)
+        "glass" -> RoundedCornerShape(15.dp)
+        "ink" -> RoundedCornerShape(13.dp)
+        else -> RoundedCornerShape(19.dp)
+    }
+    val bubbleBorder=when(skin) {
+        "iris" -> BorderStroke(1.dp,Color(0xFFD9C8ED))
+        "glass" -> BorderStroke(1.dp,Color(0xFF5BDFFF).copy(alpha=.58f))
+        "ink" -> BorderStroke(1.dp,Color(0xFF73B58F).copy(alpha=.32f))
+        else -> null
+    }
     LaunchedEffect(model.lines.size, model.progress) {
         if (last >= 0) list.scrollToItem(last)
     }
-    LazyColumn(modifier.fillMaxWidth(), state = list, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(modifier.fillMaxWidth(), state = list, verticalArrangement = Arrangement.spacedBy(14.dp)) {
         if (model.lines.isEmpty() && !model.busy) item {
             Text("今天想做什么？", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(4.dp))
         }
         itemsIndexed(model.lines) { index, line ->
-            Column(
-                Modifier.fillMaxWidth(),
-                horizontalAlignment = if (line.user) Alignment.End else Alignment.Start,
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(if (line.user) 0.9f else 1f),
-                    color = if (line.user) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
-                    shape = MaterialTheme.shapes.large
-                ) {
-                    Column {
-                        SelectionContainer {
-                            Text(line.text,Modifier.padding(horizontal=14.dp,vertical=12.dp),style=MaterialTheme.typography.bodyLarge)
+            if(line.user) {
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End) {
+                    Surface(
+                        modifier=Modifier.fillMaxWidth(.88f),
+                        color=userColor,shape=userShape,
+                        border=if(skin=="glass") BorderStroke(1.dp,Color(0xFF8BEAFF)) else null,
+                        shadowElevation=if(skin=="paper"||skin=="air") 1.dp else 0.dp
+                    ) {
+                        Column(Modifier.padding(horizontal=14.dp,vertical=12.dp)) {
+                            SelectionContainer {
+                                Text(line.text,style=MaterialTheme.typography.bodyLarge,color=Color.White)
+                            }
+                            line.images.forEach { id->key(id){AgentPicture(id,model)} }
                         }
-                        line.images.forEach { id-> key(id){AgentPicture(id,model)} }
-                        if(!line.user && !(index==last && model.busy)) AssistantReceipt(line,!recording,onOperation)
                     }
                 }
-                if (line.steps) TextButton(onClick = openSteps, enabled = !recording) { Text("查看步数计划") }
-                if (index == last && !line.user && line.confirmation.isNotBlank()) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        DeskOutlinedButton({ model.decide(line.confirmation, false) }, enabled = !model.busy && !recording) {
-                            Text("保留原计划")
+            } else {
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),
+                    verticalAlignment=Alignment.Top) {
+                    val avatarColor=when(skin) {
+                        "paper" -> Color(0xFFE6D7C5)
+                        "air" -> Color(0xFFD7EDFF)
+                        "iris" -> Color(0xFFE4D8F4)
+                        "glass" -> Color(0xFF1D628A)
+                        else -> Color(0xFF285F4B)
+                    }
+                    Surface(shape=CircleShape,color=avatarColor,modifier=Modifier.size(30.dp),
+                        border=if(skin=="glass") BorderStroke(1.dp,Color(0xFF6BE7FF)) else null) {
+                        Box(contentAlignment=Alignment.Center) {
+                            Icon(painterResource(R.drawable.desk_assist),null,Modifier.size(19.dp),
+                                tint=if(skin=="glass"||skin=="ink") Color(0xFFB7F0FF) else colors.primary)
                         }
-                        DeskButton({ model.decide(line.confirmation, true) }, enabled = !model.busy && !recording) {
-                            Text("替换为新计划")
+                    }
+                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(7.dp)) {
+                        Surface(
+                            modifier=Modifier.fillMaxWidth(),
+                            color=assistantColor,shape=assistantShape,border=bubbleBorder,
+                            shadowElevation=if(skin=="glass") 5.dp else if(skin=="paper"||skin=="air") 1.dp else 0.dp
+                        ) {
+                            Column(Modifier.padding(horizontal=14.dp,vertical=11.dp),
+                                verticalArrangement=Arrangement.spacedBy(5.dp)) {
+                                Text("MyAgent",style=MaterialTheme.typography.labelSmall,
+                                    color=if(skin=="glass") Color(0xFF83E6FF) else colors.primary)
+                                SelectionContainer {
+                                    Text(line.text,style=MaterialTheme.typography.bodyLarge,color=colors.onSurface)
+                                }
+                                line.images.forEach { id->key(id){AgentPicture(id,model)} }
+                            }
                         }
+                        if(!(index==last && model.busy)) AssistantReceipt(line,!recording,onOperation)
+                    }
+                }
+            }
+            if (line.steps) TextButton(onClick = openSteps, enabled = !recording) { Text("查看步数计划") }
+            if (index == last && !line.user && line.confirmation.isNotBlank()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp),verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    DeskOutlinedButton({ model.decide(line.confirmation, false) }, enabled = !model.busy && !recording) {
+                        Text("保留原计划")
+                    }
+                    DeskButton({ model.decide(line.confirmation, true) }, enabled = !model.busy && !recording) {
+                        Text("替换为新计划")
                     }
                 }
             }
