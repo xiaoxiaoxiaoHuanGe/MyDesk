@@ -7,9 +7,10 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -38,50 +39,73 @@ import androidx.compose.ui.unit.dp
     canComplete: (kotlinx.serialization.json.JsonObject)->Boolean={true},
     onOpen: (kotlinx.serialization.json.JsonObject)->Unit={}) {
     val palette=MaterialTheme.colorScheme
-    val tint=if(LocalDeskSkin.current=="iris" && attention.isNotEmpty()) palette.tertiaryContainer else messageSurface()
-    Card(Modifier.fillMaxWidth().testTag("attention-card"),colors=CardDefaults.cardColors(containerColor=tint),
-        shape=MaterialTheme.shapes.large) {
-        if(attention.isEmpty()) {
-            Row(Modifier.fillMaxWidth().padding(12.dp),horizontalArrangement=Arrangement.Center,
-                verticalAlignment=Alignment.CenterVertically) {
-                if(hasSnapshot) Icon(Icons.Default.Check,null,tint=palette.primary,modifier=Modifier.size(20.dp))
-                Text(if(hasSnapshot) "暂无待处理事项" else "等待首次同步",Modifier.padding(start=6.dp),
-                    style=MaterialTheme.typography.bodyMedium,color=palette.onSurfaceVariant)
+    val skin=LocalDeskSkin.current
+    var expanded by remember(attention) { mutableStateOf(false) }
+    val newMessages=attention.count {it.text("kind") in setOf("mail","notice","inbox")}
+    val confirmations=attention.count {it.text("ack_token").isNotBlank()}
+    val summary=buildList {
+        if(newMessages>0) add("$newMessages 条新消息")
+        if(confirmations>0) add("$confirmations 个待确认")
+        if(isEmpty() && attention.isNotEmpty()) add("${attention.size} 项待处理")
+        if(isEmpty() && attention.isEmpty()) add(if(hasSnapshot) "所有事项均已处理" else "等待首次同步")
+    }.joinToString(" · ")
+    DeskThemePanel(modifier=Modifier.fillMaxWidth().testTag("attention-card"),
+        contentPadding=PaddingValues(horizontal=13.dp,vertical=11.dp)) {
+        Row(Modifier.fillMaxWidth().clickable(enabled=attention.isNotEmpty()) {expanded=!expanded},
+            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(11.dp)) {
+            val tile=when(skin) {
+                "paper" -> Color(0xFFE7D5BE)
+                "air" -> Color(0xFFD4EAFE)
+                "iris" -> Color(0xFFE3D5F5)
+                "glass" -> Color(0xFF205C86)
+                else -> Color(0xFF28664E)
             }
-        } else Column(Modifier.fillMaxWidth().padding(horizontal=18.dp,vertical=12.dp)) {
-            Row(verticalAlignment=Alignment.CenterVertically) {
-                Text("需要处理",Modifier.weight(1f).semantics {heading()},style=MaterialTheme.typography.titleMedium)
-                Text("${attention.size} 项",style=MaterialTheme.typography.bodySmall,color=palette.onSurfaceVariant)
+            Surface(shape=CircleShape,color=tile,modifier=Modifier.size(38.dp)) {
+                Box(contentAlignment=Alignment.Center) {
+                    Icon(Icons.Default.Notifications,null,tint=if(skin=="glass"||skin=="ink") Color.White else palette.primary,
+                        modifier=Modifier.size(19.dp))
+                }
             }
-            attention.forEachIndexed { index,entry ->
-                if(index>0) HorizontalDivider(color=palette.outlineVariant)
+            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                Text("待处理事项",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
+                Text(summary,style=MaterialTheme.typography.bodySmall,color=palette.onSurfaceVariant,maxLines=1,
+                    overflow=TextOverflow.Ellipsis)
+            }
+            if(attention.isNotEmpty()) Icon(Icons.AutoMirrored.Filled.ArrowForward,null,
+                Modifier.size(19.dp).then(if(expanded) Modifier.rotate(90f) else Modifier),
+                tint=palette.onSurfaceVariant)
+            else Icon(Icons.Default.Check,null,Modifier.size(20.dp),tint=Color(0xFF35B978))
+        }
+        if(expanded) {
+            HorizontalDivider(Modifier.padding(vertical=8.dp),color=palette.outlineVariant.copy(alpha=.65f))
+            attention.forEachIndexed {index,entry->
+                if(index>0) Spacer(Modifier.height(5.dp))
                 val reminder=entry.text("kind")=="reminder"
-                Surface(onClick={onOpen(entry)},color=Color.Transparent,modifier=Modifier.fillMaxWidth()) {
-                    Row(Modifier.fillMaxWidth().padding(vertical=9.dp),verticalAlignment=Alignment.CenterVertically,
-                        horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                        Icon(if(reminder) Icons.Default.Notifications else Icons.Default.Warning,
-                            null,Modifier.size(18.dp),tint=if(reminder) palette.primary else palette.error)
-                        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
-                            Text(if(entry.text("kind")=="steps") entry.text("title").replaceFirst("微信步数","步数") else entry.text("title"),style=MaterialTheme.typography.titleSmall)
-                            Text(if(entry.text("kind")=="steps" && entry.text("message")=="failure") "提交失败" else entry.text("message"),style=MaterialTheme.typography.bodySmall,color=palette.onSurfaceVariant)
-                            if(entry.text("ack_token","").isNotBlank()) FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End) {
-                                TextButton({onOpen(entry)},enabled=!busy) {Text("查看原因")}
-                                FilledTonalButton({onAcknowledge(entry)},enabled=!busy) {Text("已知晓")}
-                            }
+                Row(Modifier.fillMaxWidth().clickable {onOpen(entry)}.padding(vertical=5.dp),
+                    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)) {
+                    Icon(if(reminder) Icons.Default.Notifications else Icons.Default.Warning,null,
+                        Modifier.size(17.dp),tint=if(reminder) palette.primary else palette.error)
+                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
+                        Text(if(entry.text("kind")=="steps") entry.text("title").replaceFirst("微信步数","步数") else entry.text("title"),
+                            style=MaterialTheme.typography.titleSmall)
+                        Text(if(entry.text("kind")=="steps" && entry.text("message")=="failure") "提交失败" else entry.text("message"),
+                            style=MaterialTheme.typography.bodySmall,color=palette.onSurfaceVariant)
+                        if(entry.text("ack_token","").isNotBlank()) FlowRow(Modifier.fillMaxWidth(),
+                            horizontalArrangement=Arrangement.End) {
+                            TextButton({onOpen(entry)},enabled=!busy) {Text("查看原因")}
+                            FilledTonalButton({onAcknowledge(entry)},enabled=!busy) {Text("已知晓")}
                         }
-                        if(reminder && completeReminder!=null) {
-                            FilledTonalIconButton(onClick={completeReminder(entry)},enabled=!busy && canComplete(entry),
-                                modifier=Modifier.testTag("complete-reminder-"+entry.text("id"))) {
-                                Icon(Icons.Default.Check,contentDescription="完成提醒："+entry.text("title"))
-                            }
-                        }
+                    }
+                    if(reminder && completeReminder!=null) FilledTonalIconButton(
+                        onClick={completeReminder(entry)},enabled=!busy && canComplete(entry),
+                        modifier=Modifier.testTag("complete-reminder-"+entry.text("id"))) {
+                        Icon(Icons.Default.Check,contentDescription="完成提醒："+entry.text("title"))
                     }
                 }
             }
         }
     }
 }
-
 @Composable internal fun WorkbenchTaskCard(tasks: List<kotlinx.serialization.json.JsonObject>,zone: String,detail: (kotlinx.serialization.json.JsonObject)->Unit,history: ()->Unit) {
     DeskCard("自动任务") {
         if(tasks.isEmpty()) Text("暂无执行记录",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
