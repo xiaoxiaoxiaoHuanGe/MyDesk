@@ -71,7 +71,7 @@ private fun JsonObject.serverSampleFailed()=text("retrying")=="true" || text("er
             data["error"] != null -> Text(data.text("error"))
             servers.isEmpty() -> Text("等待服务器数据")
             else -> servers.forEach { server ->
-                Surface(onClick={selectedId=server.text("id")},shape=MaterialTheme.shapes.medium,color=MaterialTheme.colorScheme.surfaceContainerLow,modifier=Modifier.fillMaxWidth()) {
+                Surface(onClick={selectedId=server.text("id")},shape=deskPanelShape(),color=deskPanelColor(),border=deskPanelBorder(),shadowElevation=deskPanelElevation().dp,modifier=Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                             Text(server.text("name"),Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
@@ -122,7 +122,7 @@ private fun JsonObject.serverSampleFailed()=text("retrying")=="true" || text("er
                 Text("服务器详情",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
                 IconButton(onClose,modifier=Modifier.size(48.dp)) {Icon(Icons.Default.Close,"关闭服务器详情")}
             }
-            Surface(shape=MaterialTheme.shapes.large,color=MaterialTheme.colorScheme.surfaceContainerLow,modifier=Modifier.fillMaxWidth()) {
+            Surface(shape=deskPanelShape(),color=deskPanelColor(),border=deskPanelBorder(),shadowElevation=deskPanelElevation().dp,modifier=Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
                     Text(server.text("name"),style=MaterialTheme.typography.headlineSmall,maxLines=2,overflow=TextOverflow.Ellipsis)
                     ServerAddress(server)
@@ -141,7 +141,7 @@ private fun JsonObject.serverSampleFailed()=text("retrying")=="true" || text("er
             }
             if(failed && updated.isBlank()) return@Column
             Text(if(agent && failed) "资源占用 · 上次上报" else "资源占用",style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.onSurfaceVariant)
-            Surface(shape=MaterialTheme.shapes.large,color=MaterialTheme.colorScheme.surfaceContainerLow,modifier=Modifier.fillMaxWidth()) {
+            Surface(shape=deskPanelShape(),color=deskPanelColor(),border=deskPanelBorder(),shadowElevation=deskPanelElevation().dp,modifier=Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(18.dp)) {
                     for((key,label) in serverResources) {
                         Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -153,7 +153,7 @@ private fun JsonObject.serverSampleFailed()=text("retrying")=="true" || text("er
                 }
             }
             Text(if(agent && failed) "其他指标 · 上次上报" else "其他指标",style=MaterialTheme.typography.labelLarge,color=MaterialTheme.colorScheme.onSurfaceVariant)
-            Surface(shape=MaterialTheme.shapes.large,color=MaterialTheme.colorScheme.surfaceContainerLow,modifier=Modifier.fillMaxWidth()) {
+            Surface(shape=deskPanelShape(),color=deskPanelColor(),border=deskPanelBorder(),shadowElevation=deskPanelElevation().dp,modifier=Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
                     Column(verticalArrangement=Arrangement.spacedBy(6.dp)) {
                         Text("负载 · 1 / 5 / 15 分钟",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
@@ -304,7 +304,7 @@ private fun serverMetric(value: JsonElement?,suffix: String=""): String=when(val
                 }
                 mails.forEach {mail ->
                     Surface(onClick={onOpen?.invoke(mail)},enabled=onOpen!=null,
-                        shape=MaterialTheme.shapes.medium,color=MaterialTheme.colorScheme.surfaceContainerLow,modifier=Modifier.fillMaxWidth()) {
+                        shape=deskPanelShape(),color=deskPanelColor(),border=deskPanelBorder(),shadowElevation=deskPanelElevation().dp,modifier=Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
                             Text(mail.text("subject"),fontWeight=if(mail.text("unread") == "true") FontWeight.SemiBold else FontWeight.Normal,
                                 style=MaterialTheme.typography.bodyLarge,maxLines=2,overflow=TextOverflow.Ellipsis)

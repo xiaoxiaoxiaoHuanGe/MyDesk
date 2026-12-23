@@ -32,7 +32,7 @@ import java.util.Locale
     if(rounds.isEmpty()) return
     TextButton({expanded=!expanded}) {Text(if(expanded) "收起分次安排" else "查看分次安排")}
     if(!expanded) return
-    Surface(Modifier.fillMaxWidth(),shape=MaterialTheme.shapes.medium,color=MaterialTheme.colorScheme.surfaceContainerLow) {
+    Surface(Modifier.fillMaxWidth(),shape=deskPanelShape(),color=deskPanelColor(),border=deskPanelBorder(),shadowElevation=deskPanelElevation().dp) {
         Column(Modifier.padding(12.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
             for((index,round) in rounds.withIndex()) {
                 val steps=round.text("steps").toIntOrNull()
@@ -65,7 +65,7 @@ import java.util.Locale
         "neutral"->"任务未确认成功"; else->raw
     }
     val count=job.text("steps","").toIntOrNull()?.let {NumberFormat.getIntegerInstance(Locale.CHINA).format(it)} ?: "—"
-    Surface(shape=MaterialTheme.shapes.medium,color=MaterialTheme.colorScheme.surfaceContainerLow,
+    Surface(shape=deskPanelShape(),color=deskPanelColor(),border=deskPanelBorder(),shadowElevation=deskPanelElevation().dp,
         modifier=Modifier.fillMaxWidth().semantics {liveRegion=LiveRegionMode.Polite}) {
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             Text("最近提交",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)

@@ -28,7 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
                 Text("提醒详情",modifier=Modifier.weight(1f).semantics {heading()},style=MaterialTheme.typography.titleMedium)
                 IconButton({scope.launch {sheet.hide();onDismiss()}},modifier=Modifier.size(48.dp)) {Icon(Icons.Default.Close,contentDescription="关闭详情")}
             }
-            Surface(shape=MaterialTheme.shapes.large,color=MaterialTheme.colorScheme.surfaceContainerLow,modifier=Modifier.fillMaxWidth()) {
+            Surface(shape=deskPanelShape(),color=deskPanelColor(),border=deskPanelBorder(),shadowElevation=deskPanelElevation().dp,modifier=Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
                     Text(reminder.title,modifier=Modifier.semantics {heading()},style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.SemiBold)
                     HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
