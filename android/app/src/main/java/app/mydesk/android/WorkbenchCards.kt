@@ -39,17 +39,18 @@ import androidx.compose.ui.unit.dp
     busy: Boolean=false,onAcknowledge: (kotlinx.serialization.json.JsonObject)->Unit={},
     completeReminder: ((kotlinx.serialization.json.JsonObject)->Unit)?=null,
     canComplete: (kotlinx.serialization.json.JsonObject)->Boolean={true},
+    compactSummary:Boolean=false,
     onOpen: (kotlinx.serialization.json.JsonObject)->Unit={}) {
     val palette=MaterialTheme.colorScheme
     val skin=LocalDeskSkin.current
-    var expanded by remember(attention) { mutableStateOf(false) }
+    var expanded by remember(attention,compactSummary) { mutableStateOf(attention.isNotEmpty() && !compactSummary) }
     val newMessages=attention.count {it.text("kind") in setOf("mail","notice","inbox")}
     val confirmations=attention.count {it.text("ack_token").isNotBlank()}
     val summary=buildList {
         if(newMessages>0) add("$newMessages 条新消息")
         if(confirmations>0) add("$confirmations 个待确认")
         if(isEmpty() && attention.isNotEmpty()) add("${attention.size} 项待处理")
-        if(isEmpty() && attention.isEmpty()) add(if(hasSnapshot) "所有事项均已处理" else "等待首次同步")
+        if(isEmpty() && attention.isEmpty()) add(if(hasSnapshot) "暂无待处理事项" else "等待首次同步")
     }.joinToString(" · ")
     DeskThemePanel(modifier=Modifier.fillMaxWidth().testTag("attention-card"),
         contentPadding=PaddingValues(horizontal=13.dp,vertical=11.dp)) {

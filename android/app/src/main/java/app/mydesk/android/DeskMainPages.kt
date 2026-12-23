@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.material.icons.Icons
@@ -12,6 +13,9 @@ import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.mergeDescendants
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
@@ -84,7 +88,8 @@ internal object DeskPage {
                     "ink" -> RoundedCornerShape(12.dp)
                     else -> RoundedCornerShape(17.dp)
                 }
-                Box(Modifier.weight(1f).fillMaxHeight().clip(itemShape).clickable(onClick=activate),
+                Box(Modifier.weight(1f).fillMaxHeight().clip(itemShape)
+                    .selectable(selected,role=Role.Tab,onClick=activate).semantics(mergeDescendants=true) {},
                     contentAlignment=Alignment.Center) {
                     if(selected && skin=="glass") Box(Modifier.fillMaxSize(.94f).clip(itemShape)
                         .background(Brush.linearGradient(listOf(Color(0xFF087DAF),Color(0xFF16D7F6))))

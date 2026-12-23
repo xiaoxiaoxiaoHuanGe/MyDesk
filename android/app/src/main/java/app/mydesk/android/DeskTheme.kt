@@ -80,11 +80,11 @@ private fun paperColors(dark: Boolean)=if(dark) darkColorScheme(
 internal val LocalDeskSkin=compositionLocalOf { "paper" }
 internal val deskSkins=listOf("paper","air","iris","glass","ink")
 internal fun deskSkinTitle(skin:String) = when(skin) {
-    "air" -> "晴空 · Air"
-    "iris" -> "鸢尾 · Iris"
-    "glass" -> "浮光 · Glass"
-    "ink" -> "松间 · Pine"
-    else -> "暖白 · Paper"
+    "air" -> "晴空"
+    "iris" -> "鸢尾"
+    "glass" -> "浮光"
+    "ink" -> "松间"
+    else -> "暖白"
 }
 
 private data class Palette(
@@ -203,20 +203,25 @@ private fun glassBackdrop(dark:Boolean)=Modifier.drawWithCache {
                 Brush.verticalGradient(listOf(Color.Transparent,Color(0xFF06172A).copy(alpha=.24f)))))
             Column(Modifier.fillMaxWidth().padding(horizontal=17.dp,vertical=13.dp),
                 verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
+                if(onNotifications==null) {
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+                        Spacer(Modifier.weight(1f))
+                        Text(title,Modifier.semantics {heading()},textAlign=TextAlign.Center,
+                            style=MaterialTheme.typography.headlineSmall.copy(fontSize=21.sp),color=colors.onSurface)
+                        Spacer(Modifier.weight(1f))
+                    }
+                } else Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
                     horizontalArrangement=Arrangement.spacedBy(9.dp)) {
                     DeskThemeMark()
                     Text(title,Modifier.weight(1f).semantics {heading()},
                         style=MaterialTheme.typography.headlineSmall.copy(fontSize=21.sp),
                         color=colors.onSurface,maxLines=1)
-                    if(onNotifications!=null) {
-                        Box {
-                            IconButton(onClick=onNotifications,modifier=Modifier.size(38.dp)) {
-                                Icon(Icons.Default.Notifications,"通知",tint=colors.onSurface,modifier=Modifier.size(23.dp))
-                            }
-                            if(notificationDot) Box(Modifier.align(Alignment.TopEnd).padding(top=5.dp,end=5.dp)
-                                .size(8.dp).clip(RoundedCornerShape(50)).background(Color(0xFFE34F54)))
+                    Box {
+                        IconButton(onClick=onNotifications,modifier=Modifier.size(38.dp)) {
+                            Icon(Icons.Default.Notifications,"通知",tint=colors.onSurface,modifier=Modifier.size(23.dp))
                         }
+                        if(notificationDot) Box(Modifier.align(Alignment.TopEnd).padding(top=5.dp,end=5.dp)
+                            .size(8.dp).clip(RoundedCornerShape(50)).background(Color(0xFFE34F54)))
                     }
                 }
                 if(subtitle.isNotEmpty()) Column(
@@ -324,7 +329,8 @@ private fun glassBackdrop(dark:Boolean)=Modifier.drawWithCache {
             }
         }
         Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
-            Text(deskSkinTitle(skin),style=MaterialTheme.typography.titleSmall)
+            val english=when(skin) {"air"->"Air";"iris"->"Iris";"glass"->"Glass";"ink"->"Pine";else->"Paper"}
+            Text(deskSkinTitle(skin)+" · "+english,style=MaterialTheme.typography.titleSmall)
             Text(caption,color=palette.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
         }
         if(selected) Icon(Icons.Default.CheckCircle,null,tint=palette.primary)

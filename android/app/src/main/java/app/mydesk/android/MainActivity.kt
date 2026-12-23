@@ -496,7 +496,7 @@ class MainActivity: ComponentActivity() {
                             item { WorkbenchAttentionCard(entries,state.snapshot != null,
                                 onAcknowledge={entry->graph.acknowledge(entry.text("ack_token",""))},
                                 completeReminder={entry->remindersById[entry.text("id")]?.let {graph.perform("reminder:"+it.id) {graph.action(it,"complete")}}},
-                                canComplete={entry->entry.text("id") in remindersById && !state.editingReminder(entry.text("id"))}) {entry->
+                                canComplete={entry->entry.text("id") in remindersById && !state.editingReminder(entry.text("id"))},compactSummary=true) {entry->
                                 pageScope.launch {
                                     checkingItems++
                                     try {
@@ -802,16 +802,6 @@ internal fun status(value: String) = mapOf("pending" to "等待提醒","snoozed"
     val result=state.preferredExit
     val skin=LocalDeskSkin.current
     val colors=MaterialTheme.colorScheme
-    val status=when {
-        state.busy -> "检测中"
-        result!=null -> "网络正常"
-        else -> "暂不可用"
-    }
-    val dot=when {
-        state.busy -> Color(0xFFE0A33A)
-        result!=null -> Color(0xFF35C77B)
-        else -> colors.error
-    }
     val bg=when(skin) {
         "glass" -> Color(0xFF173B61).copy(alpha=.88f)
         "ink" -> Color(0xFF183A32)
@@ -819,19 +809,30 @@ internal fun status(value: String) = mapOf("pending" to "等待提醒","snoozed"
         "air" -> Color(0xFFDCEEFF)
         else -> Color(0xFFF1E6D7)
     }
-    Surface(onClick=openDetails,shape=RoundedCornerShape(18.dp),color=bg,
+    val dot=when {
+        state.busy -> Color(0xFFE0A33A)
+        result!=null -> Color(0xFF35C77B)
+        else -> colors.error
+    }
+    Surface(shape=RoundedCornerShape(18.dp),color=bg,
         border=if(skin=="glass") BorderStroke(1.dp,Color(0xFF4BDFFF).copy(alpha=.28f)) else null,
         modifier=Modifier.fillMaxWidth().padding(horizontal=8.dp)) {
-        Row(Modifier.heightIn(min=38.dp).padding(start=11.dp,end=4.dp),
+        Row(Modifier.fillMaxWidth().heightIn(min=48.dp).padding(start=11.dp,end=4.dp),
             verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)) {
             Box(Modifier.size(7.dp).background(dot,CircleShape))
-            Text("本机 IP",style=MaterialTheme.typography.labelMedium,color=colors.onSurface)
-            Text(result?.ip ?: if(state.busy) "正在检测…" else "—",Modifier.weight(1f),
-                style=MaterialTheme.typography.bodySmall,color=colors.onSurface,maxLines=1)
-            Text("Wi-Fi",style=MaterialTheme.typography.labelSmall,color=colors.onSurfaceVariant)
-            Text(status,style=MaterialTheme.typography.labelSmall,color=colors.onSurface)
-            IconButton(onClick=refresh,enabled=!state.busy,modifier=Modifier.size(34.dp)) {
-                Icon(Icons.Default.Refresh,"重新检测出口 IP",Modifier.size(17.dp),tint=colors.onSurface)
+            FlowRow(Modifier.weight(1f).clickable(onClickLabel="查看出口详情",onClick=openDetails)
+                .heightIn(min=48.dp).padding(vertical=5.dp),
+                horizontalArrangement=Arrangement.spacedBy(7.dp),verticalArrangement=Arrangement.spacedBy(2.dp,Alignment.CenterVertically)) {
+                if(result!=null) {
+                    Text("本机 IP",style=MaterialTheme.typography.labelMedium,color=colors.onSurface)
+                    Text(result.location.ifBlank {result.endpoint.label},style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+                    Text(result.ip,style=MaterialTheme.typography.bodySmall,color=colors.onSurface)
+                    Text("网络正常",style=MaterialTheme.typography.labelSmall,color=Color(0xFF269A62))
+                } else Text(if(state.busy) "正在检测出口 IP…" else "出口 IP 暂不可用",
+                    style=MaterialTheme.typography.bodySmall,color=colors.onSurface)
+            }
+            IconButton(onClick=refresh,enabled=!state.busy,modifier=Modifier.size(48.dp,40.dp)) {
+                Icon(Icons.Default.Refresh,"重新检测出口 IP",tint=colors.onSurface)
             }
         }
     }
