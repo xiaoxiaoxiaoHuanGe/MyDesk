@@ -111,5 +111,3 @@ internal object DeskPage {
         }
     }
 }
-
-}

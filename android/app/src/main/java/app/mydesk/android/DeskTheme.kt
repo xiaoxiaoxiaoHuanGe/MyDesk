@@ -328,6 +328,3 @@ private fun glassBackdrop(dark:Boolean)=Modifier.drawWithCache {
         if(selected) Icon(Icons.Default.CheckCircle,null,tint=palette.primary)
     }
 }
-
-}
-

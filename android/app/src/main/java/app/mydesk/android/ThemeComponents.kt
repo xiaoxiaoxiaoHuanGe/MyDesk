@@ -175,17 +175,18 @@ internal fun deskPanelElevation(skin:String):Float=when(skin) {
         val h=size.height
         when(skin) {
             "air" -> {
-                drawRect(Brush.verticalGradient(listOf(Color(0xFF78C5F6),Color(0xFFEAF7FF)),0f,h))
-                drawOval(Color.White.copy(alpha=.64f),Offset(w*.52f,-h*.2f),Size(w*.56f,h*.64f))
-                drawOval(Color.White.copy(alpha=.72f),Offset(w*.68f,-h*.08f),Size(w*.34f,h*.48f))
-                drawOval(Color(0xFFD8F0FF).copy(alpha=.7f),Offset(-w*.14f,h*.52f),Size(w*.7f,h*.55f))
-                drawOval(Color.White.copy(alpha=.58f),Offset(w*.12f,h*.55f),Size(w*.45f,h*.38f))
-                drawOval(Color(0xFFB8E2FF).copy(alpha=.22f),Offset(w*.77f,h*.4f),Size(w*.36f,h*.5f))
+                drawRect(Brush.verticalGradient(if(dark) listOf(Color(0xFF19364F),Color(0xFF10263B)) else listOf(Color(0xFF78C5F6),Color(0xFFEAF7FF)),0f,h))
+                val cloud=Color.White.copy(alpha=if(dark) .13f else .64f)
+                drawOval(cloud,Offset(w*.52f,-h*.2f),Size(w*.56f,h*.64f))
+                drawOval(cloud.copy(alpha=if(dark) .17f else .72f),Offset(w*.68f,-h*.08f),Size(w*.34f,h*.48f))
+                drawOval(Color(0xFFD8F0FF).copy(alpha=if(dark) .08f else .7f),Offset(-w*.14f,h*.52f),Size(w*.7f,h*.55f))
+                drawOval(cloud.copy(alpha=if(dark) .11f else .58f),Offset(w*.12f,h*.55f),Size(w*.45f,h*.38f))
+                drawOval(Color(0xFFB8E2FF).copy(alpha=if(dark) .06f else .22f),Offset(w*.77f,h*.4f),Size(w*.36f,h*.5f))
             }
             "iris" -> {
-                drawRect(Brush.verticalGradient(listOf(Color(0xFFD9CFF0),Color(0xFFF8F3FF)),0f,h))
-                drawCircle(Color.White.copy(alpha=.35f),h*.72f,Offset(w*.87f,h*.1f))
-                drawCircle(Color(0xFFB99BE8).copy(alpha=.16f),h*.58f,Offset(w*.98f,h*.55f))
+                drawRect(Brush.verticalGradient(if(dark) listOf(Color(0xFF322941),Color(0xFF211B2C)) else listOf(Color(0xFFD9CFF0),Color(0xFFF8F3FF)),0f,h))
+                drawCircle(Color.White.copy(alpha=if(dark) .06f else .35f),h*.72f,Offset(w*.87f,h*.1f))
+                drawCircle(Color(0xFFB99BE8).copy(alpha=if(dark) .08f else .16f),h*.58f,Offset(w*.98f,h*.55f))
                 val centers=listOf(Offset(w*.83f,h*.28f),Offset(w*.93f,h*.48f),Offset(w*.71f,h*.58f))
                 centers.forEachIndexed {index,center->
                     val radius=h*(.19f-index*.025f)
@@ -196,7 +197,7 @@ internal fun deskPanelElevation(skin:String):Float=when(skin) {
                         val cx=center.x+cos(a).toFloat()*radius*.45f
                         val cy=center.y+sin(a).toFloat()*radius*.45f
                         drawOval(
-                            Brush.verticalGradient(listOf(Color(0xFFB68CE0).copy(alpha=.78f),Color(0xFFE9C9F1).copy(alpha=.62f))),
+                            Brush.verticalGradient(if(dark) listOf(Color(0xFF8E70B7).copy(alpha=.5f),Color(0xFFB18DC8).copy(alpha=.32f)) else listOf(Color(0xFFB68CE0).copy(alpha=.78f),Color(0xFFE9C9F1).copy(alpha=.62f))),
                             Offset(cx-radius*.24f,cy-radius*.46f),Size(radius*.48f,radius*.92f)
                         )
                     }
@@ -239,7 +240,7 @@ internal fun deskPanelElevation(skin:String):Float=when(skin) {
                 }
             }
             else -> {
-                drawRect(Brush.verticalGradient(listOf(Color(0xFFF8EBDD),Color(0xFFF2E7D9)),0f,h))
+                drawRect(Brush.verticalGradient(if(dark) listOf(Color(0xFF38332E),Color(0xFF272521)) else listOf(Color(0xFFF8EBDD),Color(0xFFF2E7D9)),0f,h))
             }
         }
     }
