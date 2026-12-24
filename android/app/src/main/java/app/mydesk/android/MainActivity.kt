@@ -9,7 +9,9 @@ import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.platform.testTag
 import kotlinx.coroutines.delay
@@ -78,7 +80,7 @@ class MainActivity: ComponentActivity() {
         setContent {
             val state by graph.state.collectAsStateWithLifecycle()
             val localIp by localIpModel.state.collectAsStateWithLifecycle()
-            val dark=state.theme == "dark" || (state.theme == "system" && isSystemInDarkTheme())
+            val dark=state.skin in setOf("glass","ink") || state.theme == "dark" || (state.theme == "system" && isSystemInDarkTheme())
             LaunchedEffect(localIp,state.authenticated) {
                 if(state.authenticated) DeskWidget.saveIp(graph,localIp)
             }
@@ -464,9 +466,9 @@ class MainActivity: ComponentActivity() {
                         if(workbench) DeskHeader("MyDesk",daily.text("text","").ifBlank {"把今天的事情，安静地安排好。"},
                             quoteCredit=if(daily.text("date","").isBlank() && daily.text("url","").isBlank()) "" else credit,
                             onQuoteClick=graph::nextVerse,quoteBusy="quote/next" in state.operations,
-                            footer={
-                                IpSummary(localIp,refreshIp) {showIp=true}
-                            })
+                            onNotifications={inboxReference=null;inboxOpen=true},
+                            notificationDot=snapshot.obj("inbox").text("unread","0").toIntOrNull()?.let {it>0}==true,
+                            footer={IpSummary(localIp,refreshIp) {showIp=true}})
                         else PageTitle(page,{appearance=true},{showSettings=true})
                     }
                     when(page) {
@@ -494,7 +496,7 @@ class MainActivity: ComponentActivity() {
                             item { WorkbenchAttentionCard(entries,state.snapshot != null,
                                 onAcknowledge={entry->graph.acknowledge(entry.text("ack_token",""))},
                                 completeReminder={entry->remindersById[entry.text("id")]?.let {graph.perform("reminder:"+it.id) {graph.action(it,"complete")}}},
-                                canComplete={entry->entry.text("id") in remindersById && !state.editingReminder(entry.text("id"))}) {entry->
+                                canComplete={entry->entry.text("id") in remindersById && !state.editingReminder(entry.text("id"))},compactSummary=true) {entry->
                                 pageScope.launch {
                                     checkingItems++
                                     try {
@@ -606,14 +608,12 @@ class MainActivity: ComponentActivity() {
 }
 
 @Composable internal fun DeskCard(title: String,headerAction: (@Composable ()->Unit)?=null,content: @Composable ColumnScope.()->Unit) {
-    Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=messageSurface()),shape=MaterialTheme.shapes.large) {
-        Column(Modifier.padding(18.dp),verticalArrangement=Arrangement.spacedBy(10.dp)) {
-            if(title.isNotBlank()) Row(Modifier.fillMaxWidth(),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-                Text(title,modifier=Modifier.weight(1f).semantics {heading()},style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
-                headerAction?.invoke()
-            }
-            content()
+    DeskThemePanel(contentPadding=PaddingValues(17.dp)) {
+        if(title.isNotBlank()) Row(Modifier.fillMaxWidth(),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+            Text(title,modifier=Modifier.weight(1f).semantics {heading()},style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
+            headerAction?.invoke()
         }
+        content()
     }
 }
 
@@ -783,8 +783,12 @@ internal fun status(value: String) = mapOf("pending" to "等待提醒","snoozed"
 }
 
 @Composable internal fun WorkbenchLink(title:String,subtitle:String,onClick:()->Unit) {
-    Surface(onClick=onClick,color=messageSurface(),shape=MaterialTheme.shapes.large,modifier=Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(18.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+    val skin=LocalDeskSkin.current
+    Surface(onClick=onClick,color=deskPanelColor(skin),shape=deskPanelShape(skin),
+        border=deskPanelBorder(skin),shadowElevation=deskPanelElevation(skin).dp,modifier=Modifier.fillMaxWidth()) {
+        Row(Modifier.padding(horizontal=17.dp,vertical=15.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+            if(skin=="iris" || skin=="ink") Box(Modifier.width(3.dp).height(34.dp)
+                .background(if(skin=="iris") Color(0xFFB58BEA) else Color(0xFF79B69A),RoundedCornerShape(3.dp)))
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
                 Text(title,style=MaterialTheme.typography.titleMedium)
                 Text(subtitle,style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
@@ -796,17 +800,40 @@ internal fun status(value: String) = mapOf("pending" to "等待提醒","snoozed"
 
 @Composable internal fun IpSummary(state:LocalIpState,refresh:()->Unit,openDetails:()->Unit) {
     val result=state.preferredExit
-    Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically) {
-        FlowRow(Modifier.weight(1f).clickable(onClickLabel="查看出口详情",onClick=openDetails)
-            .heightIn(min=40.dp).padding(horizontal=6.dp,vertical=4.dp),
-            horizontalArrangement=Arrangement.spacedBy(10.dp),verticalArrangement=Arrangement.spacedBy(2.dp,Alignment.CenterVertically)) {
-            if(result!=null) {
-                Text(result.location.ifBlank {result.endpoint.label},style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.primary)
-                Text(result.ip,style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
-            } else Text(if(state.busy) "正在检测出口 IP…" else "出口 IP 暂不可用",style=MaterialTheme.typography.bodyMedium)
-        }
-        IconButton(onClick=refresh,enabled=!state.busy,modifier=Modifier.size(48.dp,40.dp)) {
-            Icon(Icons.Default.Refresh,"重新检测出口 IP",tint=MaterialTheme.colorScheme.primary)
+    val skin=LocalDeskSkin.current
+    val colors=MaterialTheme.colorScheme
+    val bg=when(skin) {
+        "glass" -> Color(0xFF173B61).copy(alpha=.88f)
+        "ink" -> Color(0xFF183A32)
+        "iris" -> Color(0xFFECE5F7)
+        "air" -> Color(0xFFDCEEFF)
+        else -> Color(0xFFF1E6D7)
+    }
+    val dot=when {
+        state.busy -> Color(0xFFE0A33A)
+        result!=null -> Color(0xFF35C77B)
+        else -> colors.error
+    }
+    Surface(shape=RoundedCornerShape(18.dp),color=bg,
+        border=if(skin=="glass") BorderStroke(1.dp,Color(0xFF4BDFFF).copy(alpha=.28f)) else null,
+        modifier=Modifier.fillMaxWidth().padding(horizontal=8.dp)) {
+        Row(Modifier.fillMaxWidth().heightIn(min=48.dp).padding(start=11.dp,end=4.dp),
+            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)) {
+            Box(Modifier.size(7.dp).background(dot,CircleShape))
+            FlowRow(Modifier.weight(1f).clickable(onClickLabel="查看出口详情",onClick=openDetails)
+                .heightIn(min=48.dp).padding(vertical=5.dp),
+                horizontalArrangement=Arrangement.spacedBy(7.dp),verticalArrangement=Arrangement.spacedBy(2.dp,Alignment.CenterVertically)) {
+                if(result!=null) {
+                    Text("本机 IP",style=MaterialTheme.typography.labelMedium,color=colors.onSurface)
+                    Text(result.location.ifBlank {result.endpoint.label},style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+                    Text(result.ip,style=MaterialTheme.typography.bodySmall,color=colors.onSurface)
+                    Text("网络正常",style=MaterialTheme.typography.labelSmall,color=Color(0xFF269A62))
+                } else Text(if(state.busy) "正在检测出口 IP…" else "出口 IP 暂不可用",
+                    style=MaterialTheme.typography.bodySmall,color=colors.onSurface)
+            }
+            IconButton(onClick=refresh,enabled=!state.busy,modifier=Modifier.size(48.dp,40.dp)) {
+                Icon(Icons.Default.Refresh,"重新检测出口 IP",tint=colors.onSurface)
+            }
         }
     }
 }

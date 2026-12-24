@@ -1,6 +1,9 @@
 package app.mydesk.android
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
@@ -8,6 +11,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
@@ -52,7 +56,7 @@ internal fun shortUsd(amount:Double):String = if(amount>0 && amount<.0001) "<$0.
             val fail=step.contains("失败") || step.contains("未批准") || (i==lines.lastIndex && outcome in listOf("failed","blocked","rejected"))
             Row(Modifier.height(IntrinsicSize.Min)) {
                 Column(Modifier.width(17.dp),horizontalAlignment=Alignment.CenterHorizontally) {
-                    Surface(shape=CircleShape,color=if(fail) MaterialTheme.colorScheme.error else Color(0xFF657E60)) {
+                    Surface(shape=CircleShape,color=if(fail) MaterialTheme.colorScheme.error else Color(0xFF35B978)) {
                         if(fail) Text("!",Modifier.padding(horizontal=5.dp),color=Color.White,style=MaterialTheme.typography.labelSmall)
                         else Icon(Icons.Default.Check,null,Modifier.size(15.dp).padding(2.dp),tint=Color.White)
                     }
@@ -72,38 +76,49 @@ internal fun shortUsd(amount:Double):String = if(amount>0 && amount<.0001) "<$0.
     val summary=listOf(elapsed,modelLabel(line.model),if(line.effort.isBlank())"" else effortName(line.effort),
         if(usage==null)"" else if(amount==null || usage.text("unknown","0")!="0")"待核算" else shortUsd(amount)).filter { it.isNotBlank() }.joinToString(" · ")
     val clipboard=LocalClipboardManager.current
+    val skin=LocalDeskSkin.current
+    val colors=MaterialTheme.colorScheme
     var copied by remember(line.text){mutableStateOf(false)}
     var tokens by remember(line.usage){mutableStateOf(false)}
     LaunchedEffect(copied) { if(copied){delay(1400);copied=false} }
-    Surface(Modifier.fillMaxWidth().padding(start=7.dp,end=7.dp,bottom=7.dp),
-        shape=MaterialTheme.shapes.large,color=MaterialTheme.colorScheme.surfaceContainerLow) {
+    Surface(Modifier.fillMaxWidth().padding(start=1.dp,end=1.dp,bottom=2.dp)
+        .then(if(skin=="glass") Modifier.shadow(6.dp,deskPanelShape(skin)) else Modifier),
+        shape=deskPanelShape(skin),color=deskPanelColor(skin),border=deskPanelBorder(skin),
+        shadowElevation=deskPanelElevation(skin).dp) {
         Column {
-            FlowRow(Modifier.fillMaxWidth().padding(horizontal=4.dp),
-                horizontalArrangement=if(steps.isEmpty()) Arrangement.End else Arrangement.SpaceBetween,
-                itemVerticalAlignment=Alignment.CenterVertically) {
-                if(steps.isNotEmpty()) Surface(onClick=toggle,shape=CircleShape,
-                    color=if(expanded)MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh) {
-                    Row(Modifier.padding(horizontal=7.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically){
-                        Icon(painterResource(R.drawable.agent_layers),null,Modifier.size(15.dp))
-                        Text("执行记录",Modifier.padding(horizontal=3.dp),style=MaterialTheme.typography.labelMedium)
-                        Icon(painterResource(R.drawable.agent_down),if(expanded)"收起" else "展开",Modifier.size(13.dp).rotate(if(expanded)180f else 0f))
+            Row(Modifier.fillMaxWidth().padding(start=10.dp,end=5.dp,top=5.dp,bottom=4.dp),
+                verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)) {
+                val chipColor=when(skin) {
+                    "paper" -> Color(0xFFE9D8C4)
+                    "air" -> Color(0xFFD9EDFF)
+                    "iris" -> Color(0xFFE4D8F5)
+                    "glass" -> Color(0xFF164D72)
+                    else -> Color(0xFF245641)
+                }
+                Surface(onClick=toggle,enabled=steps.isNotEmpty(),
+                    shape=when(skin) {"glass"->RoundedCornerShape(10.dp);"ink"->RoundedCornerShape(8.dp);else->RoundedCornerShape(14.dp)},
+                    color=chipColor,border=if(skin=="glass") BorderStroke(1.dp,Color(0xFF6BE7FF).copy(alpha=.55f)) else null) {
+                    Row(Modifier.padding(horizontal=9.dp,vertical=7.dp),verticalAlignment=Alignment.CenterVertically,
+                        horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                        Icon(painterResource(R.drawable.agent_layers),null,Modifier.size(15.dp),
+                            tint=if(skin=="glass"||skin=="ink") Color(0xFFBCEFFF) else colors.primary)
+                        Text("执行记录",style=MaterialTheme.typography.labelMedium,
+                            color=if(skin=="glass"||skin=="ink") Color.White else colors.onSurface)
+                        Icon(painterResource(R.drawable.agent_down),if(expanded)"收起" else "展开",
+                            Modifier.size(13.dp).rotate(if(expanded)180f else 0f),
+                            tint=if(skin=="glass"||skin=="ink") Color.White else colors.onSurfaceVariant)
                     }
                 }
-                Row(verticalAlignment=Alignment.CenterVertically){
-                    IconButton({clipboard.setText(AnnotatedString(line.text));copied=true},Modifier.size(36.dp)){
-                        if(copied)Icon(Icons.Default.Check,"已复制",Modifier.size(17.dp))
-                        else Icon(painterResource(R.drawable.agent_copy),"复制正文",Modifier.size(17.dp))
-                    }
-                    if(summary.isNotBlank()) {
-                        VerticalDivider(Modifier.height(16.dp))
-                        Surface(onClick={tokens=!tokens},color=Color.Transparent,enabled=usage!=null) {
-                            Text(summary,Modifier.padding(horizontal=6.dp,vertical=10.dp),fontSize=11.sp,style=MaterialTheme.typography.labelSmall)
-                        }
-                    }
+                Spacer(Modifier.weight(1f))
+                if(summary.isNotBlank()) Text(summary,Modifier.clickable(enabled=usage!=null) {tokens=!tokens}.padding(horizontal=6.dp,vertical=8.dp),
+                    style=MaterialTheme.typography.labelSmall,color=colors.onSurfaceVariant,maxLines=1)
+                IconButton({clipboard.setText(AnnotatedString(line.text));copied=true},Modifier.size(34.dp)) {
+                    if(copied) Icon(Icons.Default.Check,"已复制",Modifier.size(17.dp))
+                    else Icon(painterResource(R.drawable.agent_copy),"复制正文",Modifier.size(17.dp))
                 }
             }
             if(expanded && steps.isNotEmpty()) {
-                HorizontalDivider()
+                HorizontalDivider(color=colors.outlineVariant)
                 BoxWithConstraints(Modifier.fillMaxWidth().padding(10.dp)) {
                     if(maxWidth>=251.dp) Row(Modifier.height(IntrinsicSize.Min),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                         Box(Modifier.weight(1f)){ Steps(steps,line.outcome) }

@@ -37,7 +37,7 @@ import kotlinx.serialization.json.JsonObject
 }
 
 @Composable internal fun InboxMessageCard(row: JsonObject,zone: String,compact: Boolean=false,onOpen: ()->Unit) {
-    Surface(onClick=onOpen,shape=MaterialTheme.shapes.medium,color=MaterialTheme.colorScheme.surfaceContainerLow,modifier=Modifier.fillMaxWidth()) {
+    Surface(onClick=onOpen,shape=deskPanelShape(),color=deskPanelColor(),border=deskPanelBorder(),shadowElevation=deskPanelElevation().dp,modifier=Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                 Text(row.text("title"),Modifier.weight(1f),style=MaterialTheme.typography.titleSmall,maxLines=2,overflow=TextOverflow.Ellipsis)
@@ -57,7 +57,7 @@ import kotlinx.serialization.json.JsonObject
 }
 
 @Composable internal fun NotificationSourceCard(row: JsonObject,zone: String,onOpen: ()->Unit,enabled: Boolean) {
-    Surface(onClick=onOpen,enabled=enabled,shape=MaterialTheme.shapes.medium,color=MaterialTheme.colorScheme.surfaceContainerLow,modifier=Modifier.fillMaxWidth()) {
+    Surface(onClick=onOpen,enabled=enabled,shape=deskPanelShape(),color=deskPanelColor(),border=deskPanelBorder(),shadowElevation=deskPanelElevation().dp,modifier=Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                 Text(row.text("name"),Modifier.weight(1f),style=MaterialTheme.typography.titleSmall,fontWeight=FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis)

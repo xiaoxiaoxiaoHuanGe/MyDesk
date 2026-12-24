@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.*
@@ -103,6 +104,11 @@ internal fun DeskModalSheet(
         modifier = modifier.offset {IntOffset(0,dragOffset.roundToInt())}.nestedScroll(bodyScroll),
         sheetState = sheetState,
         sheetGesturesEnabled = false,
+        shape=deskPanelShape(),
+        containerColor=deskPanelColor(),
+        contentColor=MaterialTheme.colorScheme.onSurface,
+        scrimColor=MaterialTheme.colorScheme.scrim.copy(alpha=.42f),
+        tonalElevation=0.dp,
         dragHandle = null,
     ) {
         // Keep this outside Material's dragHandle slot, whose parent adds its own click handler.
@@ -122,7 +128,7 @@ internal fun DeskModalSheet(
                 onDragEnd={finishPull()},
                 onDragCancel={returnToRest()},
             )
-        },contentAlignment=Alignment.Center) {BottomSheetDefaults.DragHandle()}
+        },contentAlignment=Alignment.Center) {BottomSheetDefaults.DragHandle(color=MaterialTheme.colorScheme.outlineVariant)}
         content()
     }
 }

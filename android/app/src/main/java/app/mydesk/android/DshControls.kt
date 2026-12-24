@@ -1,6 +1,8 @@
 package app.mydesk.android
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -10,6 +12,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -26,14 +29,32 @@ internal fun modeTitle(id:String) = when(id) {
 @Composable
 internal fun EngineTitle(model: AssistantModel, enabled: Boolean, modifier: Modifier=Modifier) {
     val selected=model.engine.text("provider","openai")
+    val skin=LocalDeskSkin.current
+    val colors=MaterialTheme.colorScheme
+    val chipShape=when(skin) {
+        "air" -> RoundedCornerShape(22.dp)
+        "iris" -> RoundedCornerShape(topStart=16.dp,topEnd=16.dp,bottomEnd=6.dp,bottomStart=16.dp)
+        "glass" -> RoundedCornerShape(12.dp)
+        "ink" -> RoundedCornerShape(10.dp)
+        else -> RoundedCornerShape(17.dp)
+    }
+    val chipColor=when(skin) {
+        "paper" -> Color(0xFFEDE0CF)
+        "air" -> Color(0xFFDDEEFF)
+        "iris" -> Color(0xFFE9DDF7)
+        "glass" -> Color(0xFF163F61)
+        else -> Color(0xFF214C3A)
+    }
     Row(modifier.heightIn(min=46.dp),verticalAlignment=Alignment.CenterVertically) {
         Text("MyAgent",style=MaterialTheme.typography.titleLarge,maxLines=1)
         Spacer(Modifier.width(5.dp))
-        Surface(onClick={model.enginePanel=true},enabled=enabled,shape=androidx.compose.foundation.shape.CircleShape,
-            color=MaterialTheme.colorScheme.secondaryContainer) {
+        Surface(onClick={model.enginePanel=true},enabled=enabled,shape=chipShape,
+            color=chipColor,border=if(skin=="glass") BorderStroke(1.dp,Color(0xFF55DDF7).copy(alpha=.55f)) else null) {
             Row(Modifier.padding(horizontal=7.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically) {
                 Text(modelLabel(model.engine.text("model",if(selected=="deepseek")"DeepSeek" else "OpenAI"))+" · "+effortName(model.engine.text("effort")),
-                    style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f,fill=false))
+                    style=MaterialTheme.typography.labelMedium,
+                    color=if(skin=="glass"||skin=="ink") Color(0xFFBCEFFF) else colors.primary,
+                    maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f,fill=false))
                 Icon(androidx.compose.ui.res.painterResource(R.drawable.agent_down),"切换模型与线路检测",Modifier.size(16.dp))
             }
         }
@@ -91,11 +112,10 @@ internal fun EnginePanel(
                     options.forEach { item ->
                         val id=item.text("id")
                         val ready=item.text("configured")=="true"
-                        FilterChip(selected==id,{
+                        DeskThemeChip(if(id=="deepseek")"DeepSeek" else "OpenAI",selected==id,{
                             if(!ready && id=="deepseek") {edit=true;saved=false}
                             else if(ready && selected!=id) choose(id)
-                        },enabled=!busy && (id=="deepseek" || ready),modifier=Modifier.weight(1f),
-                        label={Text(if(id=="deepseek")"DeepSeek" else "OpenAI")})
+                        },modifier=Modifier.weight(1f),enabled=!busy && (id=="deepseek" || ready))
                     }
                 }
                 ModelCostPanel(data,busy,request)
@@ -135,6 +155,8 @@ internal fun DshRunControls(data:JsonObject,busy:Boolean,action:(String,Boolean,
     if (awaiting && review) {
         AlertDialog(
             onDismissRequest={review=false},
+            shape=deskPanelShape(),containerColor=deskPanelColor(),
+            titleContentColor=MaterialTheme.colorScheme.onSurface,textContentColor=MaterialTheme.colorScheme.onSurfaceVariant,
             title={Text(if(nativeRequest) "允许本次 DSH 操作？" else "核对本次操作")},
             text={
                 Column(Modifier.verticalScroll(rememberScrollState())) {
@@ -151,10 +173,10 @@ internal fun DshRunControls(data:JsonObject,busy:Boolean,action:(String,Boolean,
     val trace=(data["trace"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.content }
     var details by remember(data.text("request_id")) { mutableStateOf(false) }
     if(trace.isNotEmpty()) {
-        TextButton({details=true},contentPadding=PaddingValues(horizontal=4.dp)) {
-            Text("已完成 "+trace.size+" 步 · "+trace.last().substringBefore(" · ")+"  ›",maxLines=1,overflow=TextOverflow.Ellipsis)
-        }
-        if(details) AlertDialog(onDismissRequest={details=false}, title={Text("任务记录")},
+        DeskThemeChip("已完成 "+trace.size+" 步 · "+trace.last().substringBefore(" · ")+"  ›",false,{details=true},
+            modifier=Modifier.fillMaxWidth())
+        if(details) AlertDialog(onDismissRequest={details=false},shape=deskPanelShape(),containerColor=deskPanelColor(),
+            titleContentColor=MaterialTheme.colorScheme.onSurface,textContentColor=MaterialTheme.colorScheme.onSurfaceVariant,title={Text("任务记录")},
             text={ Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)){
                 trace.forEachIndexed { i,line -> Text((i+1).toString()+"  "+line,style=MaterialTheme.typography.bodyMedium) }
             } },confirmButton={TextButton({details=false}){Text("返回")}})
@@ -167,11 +189,12 @@ internal fun DshRunControls(data:JsonObject,busy:Boolean,action:(String,Boolean,
             CircularProgressIndicator(Modifier.size(16.dp),strokeWidth=2.dp)
             Text(data.text("progress","正在执行"),Modifier.weight(1f),style=MaterialTheme.typography.bodySmall,
                 maxLines=2,overflow=TextOverflow.Ellipsis)
-            TextButton({writing=true},enabled=!busy && data.text("state")=="running"){Text("补充")}
-            TextButton({action("interrupt",false,"")},enabled=!busy){Text("停止")}
+            DeskOutlinedButton({writing=true},enabled=!busy && data.text("state")=="running"){Text("补充")}
+            DeskOutlinedButton({action("interrupt",false,"")},enabled=!busy){Text("停止")}
         }
     }
-    if(writing && !awaiting) AlertDialog(onDismissRequest={writing=false},title={Text("补充要求")},
+    if(writing && !awaiting) AlertDialog(onDismissRequest={writing=false},shape=deskPanelShape(),containerColor=deskPanelColor(),
+        titleContentColor=MaterialTheme.colorScheme.onSurface,textContentColor=MaterialTheme.colorScheme.onSurfaceVariant,title={Text("补充要求")},
         text={DeskTextField(addition,{if(it.length<=600)addition=it},Modifier.fillMaxWidth(),minLines=2,maxLines=6)},
         dismissButton={TextButton({writing=false}){Text("取消")}},
         confirmButton={TextButton({action("amend",false,addition);addition="";writing=false},

@@ -1,11 +1,17 @@
 package app.mydesk.android
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -87,31 +93,18 @@ internal fun workbenchFeed(snapshot:JsonObject): List<FeedEntry> {
     return feed.sortedByDescending { it.timestamp }
 }
 
-@Composable internal fun messageSurface(): Color {
-    val colors=MaterialTheme.colorScheme
-    return when(LocalDeskSkin.current) {
-        "glass"->colors.surface.copy(alpha=.8f)
-        "iris"->colors.surfaceContainerLow
-        else->colors.surface
-    }
-}
+@Composable internal fun messageSurface(): Color = deskPanelColor()
 
 @Composable internal fun FeedFilters(selected:String,select:(String)->Unit) {
-    val glass=LocalDeskSkin.current=="glass"
-    val modifier=if(glass) Modifier.background(MaterialTheme.colorScheme.surface.copy(alpha=.61f),MaterialTheme.shapes.medium) else Modifier
-    Row(modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(if(glass) 2.dp else 6.dp)) {
+    val skin=LocalDeskSkin.current
+    val glass=skin=="glass"
+    Row(Modifier.fillMaxWidth().then(if(glass) Modifier
+        .clip(RoundedCornerShape(17.dp)).background(Color(0xFF0B2540).copy(alpha=.74f))
+        .border(1.dp,Color(0xFF3ECDF2).copy(alpha=.22f),RoundedCornerShape(17.dp)).padding(4.dp) else Modifier),
+        horizontalArrangement=Arrangement.spacedBy(if(glass) 4.dp else 6.dp)) {
         for(label in listOf("全部","邮件","自动任务","通知")) {
-            val active=label==selected
-            val solid=LocalDeskSkin.current in setOf("air","ink")
-            val colors=MaterialTheme.colorScheme
-            FilterChip(active,{select(label)},label={Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center) {
-                Text(label,style=MaterialTheme.typography.labelLarge,fontWeight=if(active) FontWeight.SemiBold else FontWeight.Normal)
-            }},modifier=Modifier.weight(if(label=="自动任务") 1.55f else 1f).heightIn(min=48.dp),
-                border=if(active||glass) null else FilterChipDefaults.filterChipBorder(true,false),
-                shape=MaterialTheme.shapes.medium,
-                colors=FilterChipDefaults.filterChipColors(
-                    selectedContainerColor=if(solid) colors.primary else colors.secondaryContainer,
-                    selectedLabelColor=if(solid) colors.onPrimary else colors.onSecondaryContainer))
+            DeskThemeChip(label,selected==label,{select(label)},
+                modifier=Modifier.weight(if(label=="自动任务") 1.5f else 1f))
         }
     }
 }
@@ -173,37 +166,74 @@ internal fun workbenchFeed(snapshot:JsonObject): List<FeedEntry> {
         else->if(failed>0) Icons.Default.Warning else Icons.Default.CheckCircle
     }
     var expanded by rememberSaveable(entry.id) { mutableStateOf(false) }
-    Card(Modifier.fillMaxWidth(),shape=MaterialTheme.shapes.large,colors=CardDefaults.cardColors(containerColor=messageSurface())) {
-        Column(Modifier.fillMaxWidth().clickable {
-            if(entry.kind !in setOf(FeedKind.MAIL,FeedKind.NOTICE)) onSeen(keys)
-            when(entry.kind) {
-                FeedKind.MAIL->openMail(row)
-                FeedKind.NOTICE->openInbox(row.text("id"))
-                FeedKind.TASK->openTask(row)
-                FeedKind.CHECKINS->expanded=!expanded
-                FeedKind.STEPS->openSteps()
+    val skin=LocalDeskSkin.current
+    val colors=MaterialTheme.colorScheme
+    val tint=if(failed>0) colors.error else colors.primary
+    val shape=deskPanelShape(skin)
+    Surface(
+        modifier=Modifier.fillMaxWidth().then(if(skin=="glass") Modifier.shadow(7.dp,shape) else Modifier),
+        shape=shape,color=deskPanelColor(skin),border=deskPanelBorder(skin),
+        shadowElevation=deskPanelElevation(skin).dp
+    ) {
+        Column {
+            Row(Modifier.fillMaxWidth().clickable {
+                if(entry.kind !in setOf(FeedKind.MAIL,FeedKind.NOTICE)) onSeen(keys)
+                when(entry.kind) {
+                    FeedKind.MAIL->openMail(row)
+                    FeedKind.NOTICE->openInbox(row.text("id"))
+                    FeedKind.TASK->openTask(row)
+                    FeedKind.CHECKINS->expanded=!expanded
+                    FeedKind.STEPS->openSteps()
+                }
+            }.padding(horizontal=15.dp,vertical=14.dp),verticalAlignment=Alignment.CenterVertically,
+                horizontalArrangement=Arrangement.spacedBy(11.dp)) {
+                when(skin) {
+                    "paper" -> Surface(shape=CircleShape,color=Color(0xFFE8D8C3),modifier=Modifier.size(34.dp)) {
+                        Box(contentAlignment=Alignment.Center){Icon(icon,null,tint=if(failed>0) colors.error else Color(0xFF765137),modifier=Modifier.size(18.dp))}
+                    }
+                    "air" -> Surface(shape=RoundedCornerShape(13.dp),color=Color(0xFFD9EDFF),modifier=Modifier.size(38.dp)) {
+                        Box(contentAlignment=Alignment.Center){Icon(icon,null,tint=Color(0xFF1677D2),modifier=Modifier.size(19.dp))}
+                    }
+                    "iris" -> Surface(shape=RoundedCornerShape(topStart=15.dp,topEnd=15.dp,bottomEnd=5.dp,bottomStart=15.dp),
+                        color=Color(0xFFE6D9F6),modifier=Modifier.size(38.dp)) {
+                        Box(contentAlignment=Alignment.Center){Icon(icon,null,tint=Color(0xFF7547BD),modifier=Modifier.size(19.dp))}
+                    }
+                    "glass" -> Surface(shape=CircleShape,color=Color(0xFF1C5A84),border=BorderStroke(1.dp,Color(0xFF6BE7FF).copy(alpha=.5f)),
+                        modifier=Modifier.size(36.dp)) {
+                        Box(contentAlignment=Alignment.Center){Icon(icon,null,tint=Color(0xFF9CEEFF),modifier=Modifier.size(18.dp))}
+                    }
+                    else -> Surface(shape=CircleShape,color=Color(0xFF2C6650),modifier=Modifier.size(36.dp)) {
+                        Box(contentAlignment=Alignment.Center){Icon(icon,null,tint=Color(0xFFB8E8C9),modifier=Modifier.size(18.dp))}
+                    }
+                }
+                Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                        Text(source,style=MaterialTheme.typography.labelMedium,
+                            color=if(skin=="glass") Color(0xFF83E6FF) else tint,maxLines=1,overflow=TextOverflow.Ellipsis,
+                            modifier=Modifier.weight(1f,fill=false))
+                        if(unread) Box(Modifier.size(6.dp).background(if(skin=="glass") Color(0xFF4FE4FF) else tint,CircleShape))
+                    }
+                    Text(title,style=MaterialTheme.typography.bodyLarge,
+                        fontWeight=if(unread) FontWeight.Bold else FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis)
+                    if(subtitle.isNotBlank() && subtitle!=title) Text(subtitle,style=MaterialTheme.typography.bodySmall,
+                        color=colors.onSurfaceVariant,maxLines=2,overflow=TextOverflow.Ellipsis)
+                }
+                Column(horizontalAlignment=Alignment.End,verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                    Text(date(entry.timestamp.toString(),zone),style=MaterialTheme.typography.labelSmall,color=colors.onSurfaceVariant)
+                    if(batch) Text(if(expanded) "收起" else "展开",style=MaterialTheme.typography.labelSmall,color=colors.primary)
+                    else Icon(Icons.AutoMirrored.Filled.ArrowForward,null,Modifier.size(17.dp),tint=colors.onSurfaceVariant)
+                }
             }
-        }.padding(horizontal=18.dp,vertical=16.dp),verticalArrangement=Arrangement.spacedBy(7.dp)) {
-            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)) {
-                val tint=if(failed>0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
-                Icon(icon,null,Modifier.size(18.dp),tint=tint)
-                Text(source,Modifier.weight(1f),style=MaterialTheme.typography.labelMedium,color=tint,maxLines=1,overflow=TextOverflow.Ellipsis)
-                if(unread) Box(Modifier.size(7.dp).background(tint,CircleShape))
-                Text(date(entry.timestamp.toString(),zone),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Row(verticalAlignment=Alignment.CenterVertically) {
-                Text(title,Modifier.weight(1f),style=MaterialTheme.typography.bodyLarge,
-                    fontWeight=if(unread) FontWeight.Bold else FontWeight.Normal,maxLines=3,overflow=TextOverflow.Ellipsis)
-                if(batch) Text(if(expanded) "收起" else "展开",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.primary)
-            }
-            if(subtitle.isNotBlank() && subtitle!=title) Text(subtitle,style=MaterialTheme.typography.bodyMedium,
-                color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=2,overflow=TextOverflow.Ellipsis)
-        }
-        if(batch && expanded) for(task in entry.rows) {
-            HorizontalDivider(Modifier.padding(horizontal=18.dp))
-            Column(Modifier.fillMaxWidth().clickable {openTask(task)}.padding(horizontal=18.dp,vertical=12.dp)) {
-                Text(task.text("task_name")+" · "+taskStatus(task),style=MaterialTheme.typography.titleSmall)
-                Text(task.text("message",""),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+            if(batch && expanded) {
+                HorizontalDivider(color=colors.outlineVariant)
+                for(task in entry.rows) Row(Modifier.fillMaxWidth().clickable {openTask(task)}
+                    .padding(horizontal=16.dp,vertical=11.dp),verticalAlignment=Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
+                        Text(task.text("task_name")+" · "+taskStatus(task),style=MaterialTheme.typography.titleSmall)
+                        Text(task.text("message",""),style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
+                    }
+                    Icon(Icons.AutoMirrored.Filled.ArrowForward,null,tint=colors.onSurfaceVariant)
+                }
             }
         }
     }
