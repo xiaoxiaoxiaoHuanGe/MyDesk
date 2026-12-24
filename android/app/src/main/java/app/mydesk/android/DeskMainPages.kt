@@ -41,30 +41,11 @@ internal object DeskPage {
 }
 
 @Composable internal fun DeskMainTabs(selectedPage:Int,onSelect:(Int)->Unit,modifier:Modifier=Modifier,onAssistant:()->Unit={}) {
-    val skin=LocalDeskSkin.current
     val colors=MaterialTheme.colorScheme
-    val glass=skin=="glass"
-    val dockShape=when(skin) {
-        "air" -> RoundedCornerShape(topStart=24.dp,topEnd=24.dp)
-        "iris" -> RoundedCornerShape(topStart=25.dp,topEnd=25.dp,bottomEnd=9.dp,bottomStart=25.dp)
-        "glass" -> RoundedCornerShape(28.dp)
-        "ink" -> RoundedCornerShape(topStart=15.dp,topEnd=15.dp)
-        else -> RoundedCornerShape(topStart=20.dp,topEnd=20.dp)
-    }
-    val dockColor=when(skin) {
-        "glass" -> Color(0xFF102844).copy(alpha=.96f)
-        "ink" -> Color(0xFF102B25)
-        "iris" -> Color(0xFFF1ECF8)
-        "air" -> Color(0xFFF8FCFF)
-        else -> Color(0xFFFAF4EA)
-    }
-    val dockBorder=when(skin) {
-        "glass" -> BorderStroke(1.dp,Color(0xFF56DFFF).copy(alpha=.48f))
-        "ink" -> BorderStroke(1.dp,Color(0xFF7DBA98).copy(alpha=.24f))
-        else -> deskPanelBorder(skin)
-    }
-    val outer=if(glass) modifier.navigationBarsPadding().padding(horizontal=13.dp,vertical=7.dp)
-        .shadow(8.dp,dockShape) else modifier.navigationBarsPadding()
+    val dockShape=RoundedCornerShape(topStart=20.dp,topEnd=20.dp)
+    val dockColor=colors.surface
+    val dockBorder=deskPanelBorder()
+    val outer=modifier.navigationBarsPadding()
     Surface(modifier=outer.fillMaxWidth(),shape=dockShape,color=dockColor,border=dockBorder,tonalElevation=0.dp) {
         Row(Modifier.fillMaxWidth().height(66.dp).padding(horizontal=5.dp,vertical=4.dp),
             horizontalArrangement=Arrangement.spacedBy(2.dp),verticalAlignment=Alignment.CenterVertically) {
@@ -73,32 +54,13 @@ internal object DeskPage {
             pages.forEachIndexed {index,page->
                 val selected=selectedPage==page
                 val activate={if(page==null) onAssistant() else onSelect(page)}
-                val activeColor=when(skin) {
-                    "paper" -> Color(0xFF67452F)
-                    "air" -> Color(0xFF1677D2)
-                    "iris" -> Color(0xFF7547BD)
-                    "glass" -> Color(0xFF19C7F2)
-                    else -> Color(0xFF3BB77B)
-                }
-                val inactive=if(glass || skin=="ink") Color(0xFFC8D9D2) else colors.onSurfaceVariant
-                val itemShape=when(skin) {
-                    "iris" -> RoundedCornerShape(topStart=15.dp,topEnd=15.dp,bottomEnd=5.dp,bottomStart=15.dp)
-                    "glass" -> RoundedCornerShape(17.dp)
-                    "ink" -> RoundedCornerShape(12.dp)
-                    else -> RoundedCornerShape(17.dp)
-                }
+                val activeColor=colors.tertiary
+                val inactive=colors.onSurfaceVariant
+                val itemShape=RoundedCornerShape(17.dp)
                 Box(Modifier.weight(1f).fillMaxHeight().clip(itemShape)
                     .selectable(selected,role=Role.Tab,onClick=activate).semantics(mergeDescendants=true) {},
                     contentAlignment=Alignment.Center) {
-                    if(selected && skin=="glass") Box(Modifier.fillMaxSize(.94f).clip(itemShape)
-                        .background(Brush.linearGradient(listOf(Color(0xFF087DAF),Color(0xFF16D7F6))))
-                        .border(1.dp,Color(0xFF8CEEFF),itemShape))
-                    else if(selected && skin=="ink") Box(Modifier.fillMaxSize(.94f).clip(itemShape)
-                        .background(Color(0xFF236B4D)))
-                    else if(selected && skin=="air") Box(Modifier.fillMaxSize(.94f).clip(itemShape)
-                        .background(Color(0xFFE4F1FD)))
-                    else if(selected && skin=="iris") Box(Modifier.fillMaxSize(.94f).clip(itemShape)
-                        .background(Color(0xFFE5D9F5)))
+                    if(selected) Box(Modifier.fillMaxSize(.94f).clip(itemShape).background(colors.tertiaryContainer))
                     Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(2.dp)) {
                         val tint=if(selected) activeColor else inactive
                         when(page) {

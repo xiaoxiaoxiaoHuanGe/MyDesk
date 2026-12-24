@@ -76,37 +76,30 @@ internal fun shortUsd(amount:Double):String = if(amount>0 && amount<.0001) "<$0.
     val summary=listOf(elapsed,modelLabel(line.model),if(line.effort.isBlank())"" else effortName(line.effort),
         if(usage==null)"" else if(amount==null || usage.text("unknown","0")!="0")"待核算" else shortUsd(amount)).filter { it.isNotBlank() }.joinToString(" · ")
     val clipboard=LocalClipboardManager.current
-    val skin=LocalDeskSkin.current
     val colors=MaterialTheme.colorScheme
     var copied by remember(line.text){mutableStateOf(false)}
     var tokens by remember(line.usage){mutableStateOf(false)}
     LaunchedEffect(copied) { if(copied){delay(1400);copied=false} }
     Surface(Modifier.fillMaxWidth().padding(start=1.dp,end=1.dp,bottom=2.dp)
-        .then(if(skin=="glass") Modifier.shadow(6.dp,deskPanelShape(skin)) else Modifier),
-        shape=deskPanelShape(skin),color=deskPanelColor(skin),border=deskPanelBorder(skin),
-        shadowElevation=deskPanelElevation(skin).dp) {
+        ,
+        shape=deskPanelShape(),color=deskPanelColor(),border=deskPanelBorder(),
+        shadowElevation=deskPanelElevation().dp) {
         Column {
             Row(Modifier.fillMaxWidth().padding(start=10.dp,end=5.dp,top=5.dp,bottom=4.dp),
                 verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)) {
-                val chipColor=when(skin) {
-                    "paper" -> Color(0xFFE9D8C4)
-                    "air" -> Color(0xFFD9EDFF)
-                    "iris" -> Color(0xFFE4D8F5)
-                    "glass" -> Color(0xFF164D72)
-                    else -> Color(0xFF245641)
-                }
+                val chipColor=colors.tertiaryContainer
                 Surface(onClick=toggle,enabled=steps.isNotEmpty(),
-                    shape=when(skin) {"glass"->RoundedCornerShape(10.dp);"ink"->RoundedCornerShape(8.dp);else->RoundedCornerShape(14.dp)},
-                    color=chipColor,border=if(skin=="glass") BorderStroke(1.dp,Color(0xFF6BE7FF).copy(alpha=.55f)) else null) {
+                    shape=RoundedCornerShape(14.dp),
+                    color=chipColor,border=null) {
                     Row(Modifier.padding(horizontal=9.dp,vertical=7.dp),verticalAlignment=Alignment.CenterVertically,
                         horizontalArrangement=Arrangement.spacedBy(5.dp)) {
                         Icon(painterResource(R.drawable.agent_layers),null,Modifier.size(15.dp),
-                            tint=if(skin=="glass"||skin=="ink") Color(0xFFBCEFFF) else colors.primary)
+                            tint=colors.primary)
                         Text("执行记录",style=MaterialTheme.typography.labelMedium,
-                            color=if(skin=="glass"||skin=="ink") Color.White else colors.onSurface)
+                            color=colors.onSurface)
                         Icon(painterResource(R.drawable.agent_down),if(expanded)"收起" else "展开",
                             Modifier.size(13.dp).rotate(if(expanded)180f else 0f),
-                            tint=if(skin=="glass"||skin=="ink") Color.White else colors.onSurfaceVariant)
+                            tint=colors.onSurfaceVariant)
                     }
                 }
                 Spacer(Modifier.weight(1f))

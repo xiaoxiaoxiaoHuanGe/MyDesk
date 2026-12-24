@@ -57,8 +57,11 @@ async def perform(engine,job,params,*,incident=None,prefix=''):
     except ValueError as e:return _reply(str(e))
     aid=proposal['approval_id']
     desc=prefix+proposal['description']
+    if live:desc=desc.split('\n---\n',1)[0].replace('请核对备份与脚本。','')
     if incident and d.get('amendments'):return _reply('收到新要求，未执行。')
-    d.update(progress='等待确认',state='approval',approval_id=aid,reply=desc+('\n重要操作，需再次确认。' if proposal.get('sensitive') else '')+'\n15 分钟内有效，拒绝将不做任何修改。')
+    script=params.get('action')=='host_script'
+    d.update(progress='生产脚本审批' if script else '等待确认',state='approval',approval_id=aid,
+             reply=desc if script else desc+('\n重要操作，需再次确认。' if proposal.get('sensitive') else ''))
     engine.persist(job)
     try:await asyncio.wait_for(job.signal.wait(),900)
     except TimeoutError:return _reply('审批已过期，未执行。')
@@ -74,6 +77,7 @@ async def perform(engine,job,params,*,incident=None,prefix=''):
         cur=watch.current(incident[0])
         if not cur or cur['id']!=incident[1]:return _reply('告警已变化，原审批失效。')
     preview=desc
+    if script:desc='生产脚本 · '+params['goal']+' · '+aid[:8]
     if live:desc='已申请 '+params['kind']+' · '+params['target']
     watch.event(subject,title,desc,'执行中',active=True)
     try:
@@ -100,9 +104,13 @@ async def perform(engine,job,params,*,incident=None,prefix=''):
                 return _reply('未完成二次确认，项目未修改。' if patch else '未完成二次确认，解析未修改。')
             job.in_effect=True
             job.update('正在执行并复核生产操作' if live else '正在构建、切换和验证' if patch else '正在写入并验证 DNS',desc)
-            result=await rpc(dict(op='commit',request_id=rid,approval_id=aid,proof=job.proof),650)
+            result=await rpc(dict(op='commit',request_id=rid,approval_id=aid,proof=job.proof,slot=params.get('slot')),650)
     except ValueError as e:
         result={'message':str(e),'ok':False}
+    if script:
+        status='命令退出正常，待业务复核' if result['ok'] else '需核实'
+        watch.event(subject,title,desc,status)
+        return _reply(result['message'],changed=result['ok'],evidence=desc,engine='MyAgent',executed=True)
     watch.event(subject,title,desc+'\n'+result['message'],
                 '等待传播' if result.get('pending') else '已验证' if result['ok'] else '需核实',notify=True)
     return _reply(result['message'],changed=result['ok'],evidence=desc,engine='MyAgent')

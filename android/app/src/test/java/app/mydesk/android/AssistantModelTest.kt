@@ -12,6 +12,18 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AssistantModelTest {
+    @Test fun approvalShowsGoalAndRiskWithoutProgram() {
+        val data=buildJsonObject {
+            put("progress","生产脚本审批")
+            put("reply","北京 · root\n目标：修复发送失败\n影响：可能短暂断开\n回退：还原\n以下为完整 Bash 程序\necho private")
+        }
+        assertEquals("北京 · 修复发送失败" to "管理员权限 · 可能短暂断开",data.approvalSummary())
+    }
+
+    @Test fun nativeApprovalHidesRawArguments() {
+        val data=buildJsonObject {put("progress","DSH 原生工具审批");put("reply","command=example")}
+        assertFalse(data.approvalSummary().toString().contains("command="))
+    }
     private val requests = mutableListOf<JsonObject>()
     private var response = CompletableDeferred<JsonObject>()
     private lateinit var model: AssistantModel

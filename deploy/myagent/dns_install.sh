@@ -21,7 +21,7 @@ test ! -e /usr/local/sbin/myagent-dnspod
 test ! -e /etc/letsencrypt/renewal-hooks/deploy/70-myagent
 install -d -m 700 /opt/1panel/www/myagent-tls
 cp -a deps "$base/dns-deps"
-install -m 600 dns_provider.py dns_site.py host_ops.py repair_host.py repair_la.py project_scope.py live_ops.py "$base/"
+install -m 600 dns_provider.py dns_site.py host_ops.py host_script.py repair_host.py repair_la.py project_scope.py live_ops.py "$base/"
 install -m 700 dns_admin.py /usr/local/sbin/myagent-dnspod
 printf '%s\n' '#!/bin/sh' 'exec /usr/bin/python3 -IB /opt/myagent-ops/dns_site.py' > /etc/letsencrypt/renewal-hooks/deploy/70-myagent
 chmod 700 /etc/letsencrypt/renewal-hooks/deploy/70-myagent

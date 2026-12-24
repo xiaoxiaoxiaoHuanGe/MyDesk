@@ -84,6 +84,8 @@ internal class AssistantModel(
         private set
     var sessions by mutableStateOf(emptyList<JsonObject>())
         private set
+    var archived by mutableStateOf(false)
+        private set
     var history by mutableStateOf(false)
         private set
     var draft by mutableStateOf("")
@@ -257,7 +259,9 @@ internal class AssistantModel(
             }
             val message=data.text("reply","")
             val pending=state in listOf("running","queued","approval")
-            lines=base + updates + if (message.isBlank()) emptyList() else listOf(data.assistantLine("reply"))
+            lines=base + updates + if (message.isBlank() || state=="approval" ||
+                (pending && (message.contains("以下为完整 Bash 程序") || data.text("approval_id","").isNotBlank())))
+                emptyList() else listOf(data.assistantLine("reply"))
             live=if (pending) data else null
             if (!pending) {
                 (data["cost"] as? JsonObject)?.let { engine=JsonObject(engine+("cost" to it)) }
@@ -290,9 +294,24 @@ internal class AssistantModel(
             return
         }
         history = true
+        loadHistory(false)
+    }
+
+    fun loadHistory(showArchived:Boolean) {
         run("正在加载历史记录") {
-            sessions = call("history", buildJsonObject {}).rows("sessions")
+            val rows=call("history",buildJsonObject {put("archived",showArchived)}).rows("sessions")
+            archived=showArchived
+            sessions=rows
         }
+    }
+
+    fun archive(ids:Set<String>) = run(if(archived)"正在恢复" else "正在归档") {
+        call("archive",buildJsonObject {
+            put("ids",JsonArray(ids.map {JsonPrimitive(it)}))
+            put("archived",!archived)
+        })
+        sessions=sessions.filterNot {it.text("id") in ids}
+        sessions=call("history",buildJsonObject {put("archived",archived)}).rows("sessions")
     }
 
     fun open(id: String) = run("正在打开对话") {

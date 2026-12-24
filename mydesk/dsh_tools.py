@@ -1,4 +1,4 @@
-"""Per-turn MyDesk capabilities. Tool input and model output are never host commands."""
+"""Per-turn capabilities. Privileged programs are proposals until signed on the phone."""
 import re
 from pathlib import Path
 from .assistant import NO_WRITE,REMINDER_INTENT
@@ -11,7 +11,7 @@ from .steward_chat import time_window
 GROUPS={
     'dns':('腾讯云 DNSPod · 域名解析与验证','dns_zones dns_records dns_verify dns_create dns_modify dns_delete'),
     'host':('北京与洛杉矶 · 主机、服务、日志和审批恢复','hosts events service_snapshot analyze_snapshot experience diagnose_incidents repair_proposal live_probe live_change la_inspect la_restart approval container_action'),
-    'projects':('GitHub 部署、回滚、项目代码和依赖','deployment managed_projects read_project patch_project project_change project'),
+    'projects':('项目与任意生产脚本审批','host_script deployment managed_projects read_project patch_project project_change project'),
     'workflow':('自动任务、签到与误报核验','tasks workflow_evidence learn_result project events'),
     'personal':('日程、持续提醒至完成、微信步数进度','reminders change_reminder follow_reminder steps'),
     'settings':('长期记忆、通知偏好、环境、条件自动化','remember_preference alert_policy automation_rule preferences'),
@@ -107,6 +107,12 @@ class TaskTools:
             self.schemas.append(tool('la_inspect','在洛杉矶宿主机实时检查 systemd 单元，返回实际状态及近一小时日志错误计数，一般需等待一个节点周期。',('unit',),unit={'type':'string'}))
             self.schemas.append(tool('la_restart','仅对 la_inspect 已核实可恢复的失败单元请求手机确认。',('unit',),unit={'type':'string'}))
         if not attachment:
+            if not automatic:
+                self.script_phases=[]
+                self.schemas.append(tool('host_script','北京生产 Bash，root、网络、Docker、文件，目录 /，限300秒，bash -euo pipefail。传 code 或当前工作区脚本名 file，先 bash -n。将相关预检、按条件修复、有限重试、验证和失败回退合为一次审批。纯诊断 inspect 每任务限一次，变更 change 须明确用户授权。手机只看 goal 和 risk，写清原因、对象、动作及最大风险。禁止代码、凭据、未核验远程脚本。回执返回后继续。',('goal','risk','rollback','phase'),
+                    phase=choice('inspect','change'),
+                    goal={'type':'string','maxLength':48},risk={'type':'string','maxLength':60},
+                    rollback={'type':'string','maxLength':400},code={'type':'string','maxLength':6000},file={'type':'string','maxLength':100}))
             self.probed=set()
             common=dict(target={'type':'string','maxLength':91},language=choice('sh','python'),code={'type':'string','maxLength':2200})
             self.schemas.append(tool('live_probe','北京实时命令。projects 列全部容器，无需登记。service 用完整 .service 名，package 用包名，container 用完整容器名，logs 用完整服务或容器名查近一小时错误分类，其他不填 target。可附加 sh 或 python 脚本在主机隔离进程处理 stdin JSON 查询结果。无网络和生产文件，打印结果。',('kind',),
@@ -184,6 +190,9 @@ class TaskTools:
         self.groups={k:set(names.split())&available for k,(_,names) in GROUPS.items() if set(names.split())&available}
         self.schemas.append(tool('use_tools','选择业务工具组后下一步即可调用，可重复选择多组。'+'；'.join(k+' '+GROUPS[k][0] for k in self.groups),('group',),group=choice(*self.groups)))
         self.enabled={'use_tools','server_assets','skill','overview','report'}
+        self.schemas.append(tool('delta_board','三角洲行动制造推荐、四台收益、地图每日密码（包括大坝密码）。按用户等级使用 selected，总利润 total 与每小时 hour 分开。按来源 at 报时间，stale 为真必须明确说是旧数据，过期密码不可当今日密码。仅推荐榜。'))
+        self.enabled.add('delta_board')
+        if 'host_script' in available:self.enabled.add('host_script')
 
     def model_tools(self,tools):
         visible=self.visible()
@@ -203,6 +212,7 @@ class TaskTools:
                 or bool(re.search('邮件|邮箱|通知|收件箱|文件|截图|图片|网站|根据|搜索|然后|如果',self.q)))
 
     def label(self,name):
+        if name=='delta_board':return '查询三角洲制造与每日密码'
         labels={'preferences':'查看偏好','follow_reminder':'设置持续提醒','automation_rule':'准备条件任务','remember_preference':'提取偏好','alert_policy':'调整通知策略','image_request':'准备图片请求'}
         if name in labels:return labels[name]
         if name=='server_assets':return '核对域名与服务器地址'
@@ -212,6 +222,7 @@ class TaskTools:
         if name=='la_restart':return '洛杉矶 · 准备恢复审批'
         if name=='live_probe':return '执行现场诊断'
         if name=='live_change':return '准备生产变更审批'
+        if name=='host_script':return '编写生产脚本并提交审核'
         if name=='read_project':return '读取授权文件'
         if name=='patch_project':return '验证文件修改方案'
         if name in ('service_snapshot','analyze_snapshot','experience'):
@@ -279,6 +290,8 @@ class TaskTools:
         return {'proposed':True,'status':'草案待系统核验，尚未执行。'}
 
     async def invoke(self,name,params):
+        if (self.maintenance or {}).get('action')=='host_script':
+            raise ValueError('已准备脚本，停止调用工具，等待审批。')
         spec=next((s for s in self.schemas if s['name']==name),None)
         if self.maintenance and name in ('deployment','container_action','live_change','la_restart','project_change','patch_project'):
             raise ValueError('每轮只能申请一项变更')
@@ -301,7 +314,26 @@ class TaskTools:
             if fingerprint in self.seen_calls:raise ValueError('本轮已有相同查询结果，请使用现有证据或说明缺失项。')
             self.seen_calls.add(fingerprint)
         if name=='project' and self.sources.get('project',0)>=5:raise ValueError('已达到本轮源码阅读上限，请汇总证据并说明缺失的环境。')
-        if name=='preferences':
+        if name=='delta_board':
+            data=(await self.rt.snapshot()).get('feeds',{}).get('delta',{}).get('data',{})
+            out={k:v for k,v in data.items() if k!='market'}
+            out['market']={k:v for k,v in data.get('market',{}).items() if k!='rows'}
+            if not data:out['error']='当前没有可用数据'
+        elif name=='host_script':
+            from .investigation import can_write
+            if ('code' in params)==('file' in params):raise ValueError('请提供 code 或 file 其中一项')
+            phase=params['phase']
+            if phase=='inspect' and self.script_phases:
+                raise ValueError('已有本任务的现场回执，不再申请单独诊断。复用结果或使用低权限工具，无法推进时如实说明。')
+            if self.script_phases.count('change')>=2:
+                raise ValueError('已批准两次变更，请汇总结果和剩余障碍，不再申请。')
+            if (self.automatic or self.untrusted or self.maintenance or self.proposal or self.rule or
+                    self.plan4 or self.dns_change or self.repair_ids or not can_write(self.w)):
+                raise ValueError('仅本人独立运维请求可提交脚本，不能混合其他操作。')
+            self.maintenance=dict(action='host_script',**params)
+            self.script_phases.append(phase)
+            out=dict(pending=True,message='立即结束本阶段，等待手机审核。尚未执行。')
+        elif name=='preferences':
             from .agent_four import profile
             out=profile(self.w)
         elif name in ('follow_reminder','automation_rule','remember_preference','alert_policy','image_request'):

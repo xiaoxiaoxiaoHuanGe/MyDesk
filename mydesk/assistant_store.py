@@ -39,6 +39,8 @@ class AssistantStore:
                     text TEXT NOT NULL, created_at TEXT NOT NULL, response TEXT,
                     PRIMARY KEY(user, request_id));
                 CREATE INDEX IF NOT EXISTS turn_history ON turns(user,conversation,created_at);
+                CREATE TABLE IF NOT EXISTS archived_chats (
+                    user TEXT, id TEXT, PRIMARY KEY(user,id));
             ''')
         if os.name == 'posix':
             self.path.chmod(0o600)
@@ -78,11 +80,21 @@ class AssistantStore:
             db.execute('INSERT OR REPLACE INTO credentials VALUES (?,?,?)', (user,encode(settings),secret))
         return dict(settings,configured=True)
 
-    def history(self, user, session_id):
+    def archive(self,user,ids,archived):
+        with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            for sid in ids:
+                self._context(db,user,sid)
+                db.execute('INSERT OR IGNORE INTO archived_chats VALUES (?,?)' if archived else
+                           'DELETE FROM archived_chats WHERE user=? AND id=?',(user,sid))
+        return dict(ok=True)
+
+    def history(self, user, session_id, archived=False):
         with self.connect() as db:
             if not session_id:
-                rows = db.execute('SELECT id,title,updated_at FROM conversations WHERE user=? '
-                                  'ORDER BY updated_at DESC LIMIT 100',(user,))
+                rows = db.execute('SELECT id,title,updated_at FROM conversations c WHERE user=? '
+                                  'AND EXISTS(SELECT 1 FROM archived_chats a WHERE a.user=c.user AND a.id=c.id)=? '
+                                  'ORDER BY updated_at DESC LIMIT 100',(user,archived))
                 return dict(sessions=[dict(row) for row in rows])
             self._context(db, user, session_id)
             rows = db.execute('SELECT text,created_at,response FROM turns WHERE user=? AND conversation=? '

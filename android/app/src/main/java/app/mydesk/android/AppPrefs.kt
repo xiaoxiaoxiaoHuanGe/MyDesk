@@ -15,7 +15,7 @@ import javax.crypto.SecretKey
 import java.util.UUID
 
 private val Context.deskPrefs by preferencesDataStore("mydesk")
-data class PhonePrefs(val server: String="",val device: String="",val theme: String="system",val deviceName: String="",val skin: String="paper")
+data class PhonePrefs(val server: String="",val device: String="",val theme: String="system",val deviceName: String="")
 class AppPrefs(val context: Context,private val store: DataStore<Preferences> = context.deskPrefs) {
     private val serverKey=stringPreferencesKey("server")
     private val deviceKey=stringPreferencesKey("device")
@@ -23,14 +23,10 @@ class AppPrefs(val context: Context,private val store: DataStore<Preferences> = 
     private val skinKey=stringPreferencesKey("skin")
     private val nameKey=stringPreferencesKey("device_name")
     private val defaultName=Build.MODEL.take(80).ifBlank {"Android 手机"}
-    val flow=store.data.map { PhonePrefs(it[serverKey] ?: "",it[deviceKey] ?: "",it[themeKey] ?: "system",it[nameKey] ?: defaultName,it[skinKey] ?: "paper") }
-    suspend fun initialize() { store.edit { if (it[deviceKey].isNullOrEmpty()) it[deviceKey]=UUID.randomUUID().toString();if(it[nameKey].isNullOrEmpty()) it[nameKey]=defaultName } }
+    val flow=store.data.map { PhonePrefs(it[serverKey] ?: "",it[deviceKey] ?: "",it[themeKey] ?: "system",it[nameKey] ?: defaultName) }
+    suspend fun initialize() { store.edit { it.remove(skinKey); if (it[deviceKey].isNullOrEmpty()) it[deviceKey]=UUID.randomUUID().toString();if(it[nameKey].isNullOrEmpty()) it[nameKey]=defaultName } }
     suspend fun server(value: String) { store.edit { it[serverKey]=InputRules.server(value) } }
     suspend fun theme(value: String) { require(value in setOf("system","light","dark")); store.edit { it[themeKey]=value } }
-    suspend fun skin(value: String) {
-        require(value in deskSkins) { "未找到所选外观" }
-        store.edit { it[skinKey]=value }
-    }
     suspend fun deviceName(value: String) {val name=InputRules.deviceName(value);store.edit {it[nameKey]=name}}
 }
 

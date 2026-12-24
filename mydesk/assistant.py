@@ -74,7 +74,12 @@ class Assistant:
         try:
             if action=='history':
                 sid = data.get('session_id')
-                return await asyncio.to_thread(self.store.history,username,_identifier(sid) if sid else None)
+                return await asyncio.to_thread(self.store.history,username,_identifier(sid) if sid else None,data.get('archived') is True)
+            if action=='archive':
+                ids=data.get('ids')
+                if not isinstance(ids,list) or not 1<=len(ids)<=100 or type(data.get('archived'))!=bool:
+                    raise ValueError('请选择要处理的对话')
+                return await asyncio.to_thread(self.store.archive,username,[_identifier(s) for s in ids],data['archived'])
             if action=='settings':
                 return await asyncio.to_thread(self.store.settings,username)
             if action=='chat':

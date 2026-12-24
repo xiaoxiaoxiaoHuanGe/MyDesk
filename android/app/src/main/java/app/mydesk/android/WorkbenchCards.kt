@@ -42,7 +42,6 @@ import androidx.compose.ui.unit.dp
     compactSummary:Boolean=false,
     onOpen: (kotlinx.serialization.json.JsonObject)->Unit={}) {
     val palette=MaterialTheme.colorScheme
-    val skin=LocalDeskSkin.current
     var expanded by remember(attention,compactSummary) { mutableStateOf(attention.isNotEmpty() && !compactSummary) }
     val newMessages=attention.count {it.text("kind") in setOf("mail","notice","inbox")}
     val confirmations=attention.count {it.text("ack_token").isNotBlank()}
@@ -56,16 +55,10 @@ import androidx.compose.ui.unit.dp
         contentPadding=PaddingValues(horizontal=13.dp,vertical=11.dp)) {
         Row(Modifier.fillMaxWidth().clickable(enabled=attention.isNotEmpty()) {expanded=!expanded},
             verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(11.dp)) {
-            val tile=when(skin) {
-                "paper" -> Color(0xFFE7D5BE)
-                "air" -> Color(0xFFD4EAFE)
-                "iris" -> Color(0xFFE3D5F5)
-                "glass" -> Color(0xFF205C86)
-                else -> Color(0xFF28664E)
-            }
+            val tile=Color(0xFFE7D5BE)
             Surface(shape=CircleShape,color=tile,modifier=Modifier.size(38.dp)) {
                 Box(contentAlignment=Alignment.Center) {
-                    Icon(Icons.Default.Notifications,null,tint=if(skin=="glass"||skin=="ink") Color.White else palette.primary,
+                    Icon(Icons.Default.Notifications,null,tint=palette.primary,
                         modifier=Modifier.size(19.dp))
                 }
             }

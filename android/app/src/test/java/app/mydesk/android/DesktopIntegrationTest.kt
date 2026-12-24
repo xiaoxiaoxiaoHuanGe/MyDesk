@@ -106,18 +106,12 @@ class DesktopIntegrationTest {
         assertFalse(isTrustedVoiceShortcut(context,Intent(voice).setAction("app.mydesk.android.desktop.steps")))
     }
 
-    @Test fun allPalettesSupportDayNightAndLegacyPhones() {
-        val names=listOf("paper","air","iris","glass","ink")
-        assertEquals("暖白",deskSkinTitle("unknown"))
-        assertEquals("paper",PhonePrefs().skin)
+    @Test fun paperHasReadableDayAndNightColors() {
         for (dark in listOf(false,true)) {
-            val palettes=names.map {deskColors(dark,it)}
-            assertEquals(5,palettes.map {it.primary}.distinct().size)
-            for(scheme in palettes) {
-                val foreground=scheme.onSurface.luminance()+0.05f
-                val background=scheme.surface.luminance()+0.05f
-                assertTrue(maxOf(foreground,background)/minOf(foreground,background)>=4.5f)
-            }
+            val scheme=deskColors(dark)
+            val fg=scheme.onSurface.luminance()+.05f
+            val bg=scheme.surface.luminance()+.05f
+            assertTrue(maxOf(fg,bg)/minOf(fg,bg)>=4.5f)
         }
     }
 }

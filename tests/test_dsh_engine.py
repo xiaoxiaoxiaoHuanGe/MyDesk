@@ -40,6 +40,63 @@ class Jobs(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(.025)
         self.fail('task timeout: '+str(row))
 
+    async def test_extended_task_budget(self):
+        async def model(path,task,cfg,provider,tools,budget,*args,**kwargs):
+            with patch.object(self.w,'consume') as consume,patch.object(self.engine.ledger,'total') as total:
+                for count in (32,72,119):
+                    total.return_value={'calls':count}
+                    budget()
+                total.return_value={'calls':120}
+                with self.assertRaisesRegex(ValueError,'120'):budget()
+                self.assertEqual(consume.call_count,3)
+            return '限额验证完成'
+        self.run.side_effect=model
+        self.assertEqual((await self.wait(await self.call(**self.body)))['reply'],'限额验证完成')
+
+    async def test_program_approval_resume(self):
+        from deploy.myagent.host_ops import Broker,sign
+        self.w.put('mode','managed')
+        broker=Broker(Path(self.tmp.name),b'test')
+        async def relay(fields,timeout):return broker.handle(fields)
+        async def model(path,task,cfg,provider,tools,*args,**kwargs):
+            q=json.loads(task['prompt'])
+            i=len(q.get('receipts',[]))
+            if i==2:
+                self.assertIn('退出码 0',q['receipts'][1]['output'])
+                return '第二次检查通过'
+            if i:self.assertIn('退出码 1',q['receipts'][0]['output'])
+            if i:
+                with self.assertRaises(ValueError):
+                    await tools.invoke('host_script',dict(phase='inspect',goal='repeat',risk='test',rollback='none',code='date'))
+            await tools.invoke('host_script',dict(phase='change' if i else 'inspect',goal='probe',risk='test',rollback='none',code='echo '+str(i)))
+            return 'proposed'
+        self.run.side_effect=model
+        with patch('mydesk.operations.rpc',relay),patch('deploy.myagent.host_script.execute',side_effect=['退出码 1\nfailed','退出码 0\nok']) as run:
+            job=await self.call(**self.body)
+            rid=job['request_id']
+            for i in range(2):
+                s=await self.wait(job)
+                self.assertEqual(s['progress'],'生产脚本审批',s)
+                self.assertEqual('目标：probe\n影响：test',s['reply'])
+                self.assertEqual(run.call_count,i)
+                aid=s['approval_id']
+                await self.call('decision',request_id=rid,approval_id=aid,approve=True,_ops_proof=sign(b'test',rid,aid))
+            self.assertEqual((await self.wait(job))['reply'],'第二次检查通过')
+            self.assertEqual(run.call_count,2)
+
+    async def test_program_rejected(self):
+        self.w.put('mode','managed')
+        async def model(path,task,cfg,provider,tools,*args,**kwargs):
+            await tools.invoke('host_script',dict(phase='inspect',goal='probe',risk='test',rollback='none',code='date'))
+            return 'proposed'
+        self.run.side_effect=model
+        with patch('mydesk.operations.rpc',AsyncMock(return_value=dict(approval_id='a'*32,description='date'))) as rpc:
+            job=await self.call(**self.body)
+            s=await self.wait(job)
+            await self.call('decision',request_id=job['request_id'],approval_id=s['approval_id'],approve=False)
+            self.assertIn('拒绝',(await self.wait(job))['reply'])
+            self.assertEqual(rpc.await_count,1)
+
     async def test_persistent_followup_in_same_thread(self):
         from mydesk.domain import Desk
         from datetime import timedelta
@@ -202,11 +259,12 @@ class Jobs(unittest.IsolatedAsyncioTestCase):
             return 'checked'
         self.run.side_effect=check
         first=await self.wait(await self.call(**self.body))
-        self.assertIn('echo first',first['reply'])
+        self.assertNotIn('echo first',first['reply'])
+        self.assertIn('运行本次任务的命令',first['reply'])
         rid=first['request_id']
         await self.call('decision',request_id=rid,approve=False,approval_id=first['approval_id'])
         second=await self.wait(first)
-        self.assertIn('echo second',second['reply'])
+        self.assertNotIn('echo second',second['reply'])
         with self.assertRaises(ValueError):
             await self.call('decision',request_id=rid,approve=True,approval_id=first['approval_id'])
         await self.call('decision',request_id=rid,approve=True,approval_id=second['approval_id'],_ops_proof='test-only')

@@ -2,6 +2,8 @@ package app.mydesk.android
 
 import android.app.Application
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
 import java.util.UUID
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.collect
@@ -22,11 +24,15 @@ class ThemeSettingsTest {
         val preferencesScope=CoroutineScope(SupervisorJob()+Dispatchers.IO)
         val preferencesFile=context.cacheDir.resolve("theme-${UUID.randomUUID()}.preferences_pb")
         val preferences=PreferenceDataStoreFactory.create(scope=preferencesScope) {preferencesFile}
+        val legacySkin=stringPreferencesKey("skin")
+        preferences.edit {it[legacySkin]="legacy";it[stringPreferencesKey("theme")]="light"}
         val graph=AppGraph(context,AppPrefs(context,preferences))
         var observer: Job?=null
         val releaseOperation=CompletableDeferred<Unit>()
         try {
             withTimeout(10_000) {graph.ready.await()}
+            assertNull(preferences.data.first()[legacySkin])
+            assertEquals("light",graph.state.value.theme)
             val sawProgress=AtomicBoolean(false)
             observer=launch(Dispatchers.Unconfined,start=CoroutineStart.UNDISPATCHED) {
                 graph.state.collect {if(it.busy) sawProgress.set(true)}

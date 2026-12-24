@@ -77,130 +77,29 @@ private fun paperColors(dark: Boolean)=if(dark) darkColorScheme(
     surfaceContainer=Color(0xFFEEEBE5),surfaceContainerLow=Color(0xFFF6F3EE),surfaceContainerHigh=Color(0xFFE8E5DF),surfaceContainerHighest=Color(0xFFE2DFD9)
 )
 
-internal val LocalDeskSkin=compositionLocalOf { "paper" }
-internal val deskSkins=listOf("paper","air","iris","glass","ink")
-internal fun deskSkinTitle(skin:String) = when(skin) {
-    "air" -> "晴空"
-    "iris" -> "鸢尾"
-    "glass" -> "浮光"
-    "ink" -> "松间"
-    else -> "暖白"
-}
+internal fun deskColors(dark:Boolean)=paperColors(dark)
 
-private data class Palette(
-    val accent:Color, val onAccent:Color, val accentSoft:Color, val background:Color,
-    val sheet:Color, val text:Color, val muted:Color, val border:Color, val detail:Color
-)
-
-internal fun deskColors(dark:Boolean,skin:String="paper"):ColorScheme {
-    val base=paperColors(dark)
-    val p=when(skin) {
-        "air" -> if(dark) Palette(Color(0xFF94C3FF),Color(0xFF12283E),Color(0xFF254971),
-            Color(0xFF111922),Color(0xFF202C39),Color(0xFFEDF6FF),Color(0xFFB3C6D9),Color(0xFF354659),Color(0xFF96E7E3))
-        else Palette(Color(0xFF185FBB),Color.White,Color(0xFFDAEAFF),Color(0xFFEFF4FA),Color.White,
-            Color(0xFF14283B),Color(0xFF50667B),Color(0xFFDDE8F1),Color(0xFF156372))
-        "iris" -> if(dark) Palette(Color(0xFFD1BAFF),Color(0xFF302053),Color(0xFF493576),
-            Color(0xFF191721),Color(0xFF2D273B),Color(0xFFF1EBFF),Color(0xFFC9C2D9),Color(0xFF4B455A),Color(0xFFF6BCDE))
-        else Palette(Color(0xFF5B4199),Color.White,Color(0xFFE6DBFF),Color(0xFFF7F4FF),Color(0xFFF0ECFB),
-            Color(0xFF241E36),Color(0xFF56506A),Color(0xFFCEC4DF),Color(0xFF6E365E))
-        "glass" -> if(dark) Palette(Color(0xFF20C9F2),Color(0xFF06273A),Color(0xFF1C4E6D),
-            Color(0xFF091B30),Color(0xFF102B45),Color(0xFFEAF8FF),Color(0xFFA8C5D8),Color(0xFF2D5876),Color(0xFF78E6FF))
-        else Palette(Color(0xFF20C9F2),Color(0xFF06273A),Color(0xFF1C4E6D),Color(0xFF091B30),Color(0xFF102B45),
-            Color(0xFFEAF8FF),Color(0xFFA8C5D8),Color(0xFF2D5876),Color(0xFF78E6FF))
-        "ink" -> if(dark) Palette(Color(0xFF42B87C),Color(0xFF082C1C),Color(0xFF2C5A43),
-            Color(0xFF0B211B),Color(0xFF17372D),Color(0xFFF0F7F1),Color(0xFFB9D1C2),Color(0xFF315447),Color(0xFFE7B58B))
-        else Palette(Color(0xFF42B87C),Color(0xFF082C1C),Color(0xFF2C5A43),Color(0xFF0B211B),Color(0xFF17372D),
-            Color(0xFFF0F7F1),Color(0xFFB9D1C2),Color(0xFF315447),Color(0xFFE7B58B))
-        else -> return base
-    }
-    return base.copy(
-        primary=p.accent,onPrimary=p.onAccent,primaryContainer=p.accentSoft,onPrimaryContainer=p.text,
-        secondary=p.accent,onSecondary=p.onAccent,secondaryContainer=p.accentSoft,onSecondaryContainer=p.text,
-        tertiary=p.detail,onTertiary=p.onAccent,tertiaryContainer=lerp(p.sheet,p.detail,0.15f),onTertiaryContainer=p.text,
-        background=p.background,onBackground=p.text,surface=p.sheet,onSurface=p.text,
-        surfaceVariant=lerp(p.sheet,p.accentSoft,.65f),onSurfaceVariant=p.muted,outline=lerp(p.muted,p.border,.28f),
-        outlineVariant=p.border,surfaceTint=p.accent,inversePrimary=p.accentSoft,inverseSurface=p.text,
-        inverseOnSurface=p.sheet,surfaceContainerLowest=p.sheet,surfaceContainerLow=lerp(p.sheet,p.accentSoft,.25f),
-        surfaceContainer=lerp(p.sheet,p.accentSoft,.4f),surfaceContainerHigh=lerp(p.sheet,p.accentSoft,.55f),
-        surfaceContainerHighest=lerp(p.sheet,p.accentSoft,.78f),surfaceDim=lerp(p.sheet,p.border,.5f),
-        surfaceBright=p.sheet
-    )
-}
-
-private fun shapesFor(skin:String):Shapes=when(skin) {
-    "air" -> Shapes(RoundedCornerShape(10.dp),RoundedCornerShape(14.dp),RoundedCornerShape(22.dp),
-        RoundedCornerShape(27.dp),RoundedCornerShape(32.dp))
-    "iris" -> Shapes(RoundedCornerShape(6.dp),RoundedCornerShape(10.dp),RoundedCornerShape(14.dp),
-        RoundedCornerShape(23.dp),RoundedCornerShape(30.dp))
-    "glass" -> Shapes(RoundedCornerShape(10.dp),RoundedCornerShape(12.dp),RoundedCornerShape(20.dp),
-        RoundedCornerShape(24.dp),RoundedCornerShape(28.dp))
-    "ink" -> Shapes(RoundedCornerShape(6.dp),RoundedCornerShape(9.dp),RoundedCornerShape(12.dp),
-        RoundedCornerShape(17.dp),RoundedCornerShape(20.dp))
-    else -> deskShapes
-}
-
-private fun typographyFor(skin:String):Typography=when(skin) {
-    "ink" -> deskTypography.copy(
-        headlineSmall=deskTypography.headlineSmall.copy(fontFamily=FontFamily.Serif,letterSpacing=.5.sp),
-        titleMedium=deskTypography.titleMedium.copy(fontFamily=FontFamily.Serif,letterSpacing=1.sp),
-        titleSmall=deskTypography.titleSmall.copy(fontFamily=FontFamily.Serif,fontWeight=FontWeight.SemiBold))
-    "air","iris" -> deskTypography.copy(headlineSmall=deskTypography.headlineSmall.copy(
-        fontWeight=FontWeight.Medium,letterSpacing=(-.5).sp,fontSize=26.sp))
-    "glass" -> deskTypography.copy(titleMedium=deskTypography.titleMedium.copy(letterSpacing=(-.3).sp))
-    else -> deskTypography
-}
-
-private fun glassBackdrop(dark:Boolean)=Modifier.drawWithCache {
-    val spots=listOf(
-        Brush.radialGradient(listOf(if(dark) Color(0xFF264678) else Color(0xFFA2CEFB),Color.Transparent),
-            center=Offset(size.width*.96f,size.height*.05f),radius=size.maxDimension*.46f),
-        Brush.radialGradient(listOf(if(dark) Color(0xFF403963) else Color(0xFFD0C8FA),Color.Transparent),
-            center=Offset(0f,size.height*.4f),radius=size.maxDimension*.52f),
-        Brush.radialGradient(listOf(if(dark) Color(0xFF204557) else Color(0xFFB5ECED),Color.Transparent),
-            center=Offset(size.width,size.height*.95f),radius=size.maxDimension*.41f))
-    onDrawBehind {spots.forEach {drawRect(it)}}
-}
-
-@Composable internal fun DeskAppTheme(skin:String,dark:Boolean,content:@Composable ()->Unit) {
-    val colors=remember(dark,skin) {deskColors(dark,skin)}
-    val shapes=remember(skin) {shapesFor(skin)}
-    val text=remember(skin) {typographyFor(skin)}
-    CompositionLocalProvider(LocalDeskSkin provides skin) {
-        MaterialTheme(colorScheme=colors,typography=text,shapes=shapes) {
-            Surface(Modifier.fillMaxSize(),color=colors.background) {
-                Box(Modifier.fillMaxSize(),propagateMinConstraints=true) {
-                    if(skin!="paper") DeskThemeBackground(skin,dark,Modifier.matchParentSize())
-                    content()
-                }
-            }
-        }
+@Composable internal fun DeskAppTheme(dark:Boolean,content:@Composable ()->Unit) {
+    val colors=remember(dark) {deskColors(dark)}
+    MaterialTheme(colorScheme=colors,typography=deskTypography,shapes=deskShapes) {
+        Surface(Modifier.fillMaxSize(),color=colors.background,content=content)
     }
 }
-
 
 @Composable internal fun DeskHeader(
     title:String,subtitle:String,connected:Boolean?=null,quoteCredit:String="",onQuoteClick:(()->Unit)?=null,
     quoteBusy:Boolean=false,footer:(@Composable ()->Unit)?=null,
     onNotifications:(()->Unit)?=null,notificationDot:Boolean=false
 ) {
-    val skin=LocalDeskSkin.current
     val colors=MaterialTheme.colorScheme
     val dark=colors.background.luminance()<.3f
-    val corners=when(skin) {
-        "paper" -> RoundedCornerShape(20.dp)
-        "air" -> RoundedCornerShape(25.dp)
-        "iris" -> RoundedCornerShape(topStart=28.dp,topEnd=28.dp,bottomEnd=10.dp,bottomStart=28.dp)
-        "glass" -> RoundedCornerShape(18.dp)
-        else -> RoundedCornerShape(15.dp)
-    }
+    val corners=RoundedCornerShape(20.dp)
     Column(Modifier.fillMaxWidth().clip(corners)) {
         Box(Modifier.fillMaxWidth().heightIn(min=112.dp)) {
-            if(skin=="paper" && !dark) {
+            if(!dark) {
                 Image(painterResource(R.drawable.mydesk_paper_header),contentDescription=null,
                     contentScale=ContentScale.Crop,modifier=Modifier.matchParentSize())
-            } else DeskThemeHeaderArt(skin,dark,Modifier.matchParentSize())
-            if(skin=="glass") Box(Modifier.matchParentSize().background(
-                Brush.verticalGradient(listOf(Color.Transparent,Color(0xFF06172A).copy(alpha=.24f)))))
+            }
             Column(Modifier.fillMaxWidth().padding(horizontal=17.dp,vertical=13.dp),
                 verticalArrangement=Arrangement.spacedBy(8.dp)) {
                 if(onNotifications==null) {
@@ -239,13 +138,7 @@ private fun glassBackdrop(dark:Boolean)=Modifier.drawWithCache {
             }
         }
         if(footer!=null) {
-            val footerColor=when(skin) {
-                "glass" -> Color(0xFF102A47).copy(alpha=.96f)
-                "ink" -> Color(0xFF102D26)
-                "iris" -> colors.surfaceContainerHigh
-                "air" -> Color(0xFFE6F2FC)
-                else -> Color(0xFFF4EADD)
-            }
+            val footerColor=MaterialTheme.colorScheme.surfaceContainer
             Column(Modifier.fillMaxWidth().background(footerColor)) {
                 HorizontalDivider(Modifier.padding(horizontal=14.dp),color=colors.outlineVariant.copy(alpha=.65f))
                 footer()
@@ -255,14 +148,11 @@ private fun glassBackdrop(dark:Boolean)=Modifier.drawWithCache {
 }
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun DeskAppearanceSheet(graph:AppGraph,state:HomeState,onClose:()->Unit) {
-    val scope=rememberCoroutineScope()
-    var saving by remember {mutableStateOf(false)}
-    var error by remember {mutableStateOf(false)}
     DeskModalSheet(onDismissRequest=onClose) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=20.dp,vertical=12.dp),
             verticalArrangement=Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment=Alignment.CenterVertically) {
-                Text("外观主题",Modifier.weight(1f).semantics {heading()},style=MaterialTheme.typography.titleMedium)
+                Text("暖白 · Paper",Modifier.weight(1f).semantics {heading()},style=MaterialTheme.typography.titleMedium)
                 IconButton(onClose) {Icon(Icons.Default.Close,"关闭")}
             }
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
@@ -274,65 +164,6 @@ private fun glassBackdrop(dark:Boolean)=Modifier.drawWithCache {
                     ) {Text(label)}
                 }
             }
-            if(error) Text("外观设置未能保存，请重试",color=MaterialTheme.colorScheme.error)
-            Column(Modifier.fillMaxWidth().selectableGroup(),verticalArrangement=Arrangement.spacedBy(5.dp)) {
-                for(skin in deskSkins) {
-                    SkinChoice(skin,skin==state.skin) {
-                        if(!saving) scope.launch {
-                            saving=true
-                            try {
-                                graph.prefs.skin(skin)
-                                onClose()
-                            } catch(_:IOException) {
-                                error=true
-                            } finally {
-                                saving=false
-                            }
-                        }
-                    }
-                }
-            }
         }
-    }
-}
-
-@Composable private fun SkinChoice(skin:String,selected:Boolean,onSelect:()->Unit) {
-    val palette=MaterialTheme.colorScheme
-    val systemDark=palette.background.luminance()<.3f
-    val sampleDark=skin in setOf("glass","ink") || systemDark
-    val sample=remember(skin,sampleDark) {deskColors(sampleDark,skin)}
-    val caption=when(skin) {
-        "air" -> "晴空云层 · 轻盈通透"
-        "iris" -> "鸢尾花影 · 柔雾优雅"
-        "glass" -> "深海流光 · 玻璃面板"
-        "ink" -> "松林远山 · 静谧自然"
-        else -> "暖米白 · 远山纸感"
-    }
-    Row(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium)
-        .background(if(selected) palette.surfaceContainerHighest else Color.Transparent)
-        .selectable(selected,role=Role.RadioButton,onClick=onSelect).padding(horizontal=10.dp,vertical=9.dp),
-        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-        Box(Modifier.size(82.dp,58.dp).clip(deskPanelShape(skin))) {
-            if(skin=="paper" && !sampleDark) Image(painterResource(R.drawable.mydesk_paper_header),null,
-                contentScale=ContentScale.Crop,modifier=Modifier.matchParentSize())
-            else DeskThemeHeaderArt(skin,sampleDark,Modifier.matchParentSize())
-            Row(Modifier.align(Alignment.TopStart).padding(6.dp),verticalAlignment=Alignment.CenterVertically,
-                horizontalArrangement=Arrangement.spacedBy(4.dp)) {
-                Box(Modifier.size(7.dp).background(sample.primary,RoundedCornerShape(2.dp)))
-                Box(Modifier.width(19.dp).height(3.dp).background(sample.onSurface.copy(alpha=.8f),RoundedCornerShape(2.dp)))
-            }
-            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth(.88f).padding(bottom=5.dp)
-                .clip(RoundedCornerShape(5.dp)).background(sample.surface.copy(alpha=.94f)).padding(5.dp),
-                verticalArrangement=Arrangement.spacedBy(3.dp)) {
-                Box(Modifier.fillMaxWidth(.42f).height(3.dp).background(sample.primary,RoundedCornerShape(2.dp)))
-                Box(Modifier.fillMaxWidth(.82f).height(2.dp).background(sample.onSurfaceVariant.copy(alpha=.55f),RoundedCornerShape(2.dp)))
-            }
-        }
-        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
-            val english=when(skin) {"air"->"Air";"iris"->"Iris";"glass"->"Glass";"ink"->"Pine";else->"Paper"}
-            Text(deskSkinTitle(skin)+" · "+english,style=MaterialTheme.typography.titleSmall)
-            Text(caption,color=palette.onSurfaceVariant,style=MaterialTheme.typography.bodySmall)
-        }
-        if(selected) Icon(Icons.Default.CheckCircle,null,tint=palette.primary)
     }
 }

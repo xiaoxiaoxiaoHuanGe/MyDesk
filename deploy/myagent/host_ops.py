@@ -23,6 +23,7 @@ import urllib.request
 import urllib.error
 from uuid import uuid4
 if __package__:
+    from . import host_script
     from .dns_provider import Provider
     from . import dns_site
     from . import repair_host,repair_la,project_scope,live_ops
@@ -30,6 +31,7 @@ else:
     import sys
     sys.path.insert(0,str(Path(__file__).resolve().parent))
     from dns_provider import Provider
+    import host_script
     import dns_site
     import repair_host,repair_la,project_scope,live_ops
 
@@ -225,6 +227,7 @@ def assets():
     return result
 
 def plan(data):
+    if data.get('action')=='host_script':return host_script.prepare(data)
     action=data['action']
     if action=='live_change':return live_ops.prepare(data)
     if action in ('maintain','patch'):return project_scope.prepare(data,current,inspect,ENV)
@@ -419,6 +422,7 @@ def deploy(p,aid):
         'https://'+domain if domain else f'地址 http://127.0.0.1:{outside}，仅主机可访问。')
 
 def execute(p,aid):
+    if p['action']=='host_script':return host_script.execute(p,aid)
     if p['action']=='live_change':return live_ops.execute(p)
     if p['action']=='motd':return repair_host.execute(run,p['bound'])
     if p['action']=='dns':
@@ -469,6 +473,14 @@ class Broker:
             db.execute('CREATE TABLE IF NOT EXISTS plans(id TEXT PRIMARY KEY,task TEXT UNIQUE,expires INTEGER,body TEXT,status TEXT,result TEXT)')
             if data['op']=='prepare':
                 info=plan(data)
+                if info.get('action')=='host_script':
+                    db.execute('BEGIN IMMEDIATE')
+                    rows=db.execute("SELECT body FROM plans WHERE task=? OR task GLOB ?",(task,task+'#[0-5]'))
+                    prior=[json.loads(row[0]) for row in rows]
+                    scripts=[p for p in prior if p.get('action')=='host_script']
+                    check(not any(p.get('digest')==info['digest'] for p in scripts),'相同脚本已经申请过，本轮不重复审批。')
+                    check(info['phase'] in ('inspect','change'),'未知执行阶段')
+                    check(info['phase']!='inspect' or not scripts,'本轮已采集过现场信息，不再发起诊断审批。')
                 aid=uuid4().hex
                 db.execute('INSERT INTO plans VALUES(?,?,?,?,?,?)',(aid,dbtask,int(time.time())+900,json.dumps(info),'pending',''))
                 return dict(approval_id=aid,description=info['description'],sensitive=bool(info.get('sensitive')))
@@ -501,6 +513,7 @@ class Broker:
                     return dict(ticket=ticket)
                 message=execute(bound,aid)
                 status='pending_dns' if bound.get('action')=='dns' and '权威与本机递归解析均符合预期' not in message else 'done'
+                if bound.get('action')=='host_script' and not message.startswith('退出码 0\n'):status='failed'
             except Exception as e:
                 status='failed'
                 message=str(e) if type(e)==ValueError else '执行未完成，请核对构建、端口和原服务状态，未自动重试。'
@@ -510,7 +523,7 @@ class Broker:
 class Handler(socketserver.StreamRequestHandler):
     def handle(self):
         self.connection.settimeout(8)
-        try:out=self.server.broker.handle(json.loads(self.rfile.readline(16384)))
+        try:out=self.server.broker.handle(json.loads(self.rfile.readline(65536)))
         except Exception as e:
             out={'error':str(e) if type(e)==ValueError else '无法核实目标或读取公开仓库，未提交操作。'}
         self.wfile.write(json.dumps(out).encode()+b'\n')

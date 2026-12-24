@@ -2,6 +2,7 @@ package app.mydesk.android
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -112,7 +113,7 @@ internal fun AssistantSheet(
             }
             HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant.copy(alpha=.55f))
             if (model.history) {
-                AssistantHistory(model.sessions, model.busy, model::open, Modifier.weight(1f))
+                AssistantHistory(model, Modifier.weight(1f))
             } else {
                 AssistantConversation(
                     model,
@@ -190,15 +191,41 @@ private fun AssistantExamples(select: (String) -> Unit) {
     }
 }
 
-@Composable
-private fun AssistantHistory(
-    sessions: List<JsonObject>, busy: Boolean, open: (String) -> Unit, modifier: Modifier
-) {
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable internal fun AssistantHistory(model:AssistantModel, modifier: Modifier) {
+    val sessions=model.sessions
+    val busy=model.busy
+    var selected by remember(sessions,model.archived) {mutableStateOf(emptySet<String>())}
+    BackHandler(selected.isNotEmpty()) {selected=emptySet()}
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically) {
+        if(selected.isEmpty()) {
+            DeskThemeChip("最近",!model.archived,{model.loadHistory(false)},enabled=!busy)
+            DeskThemeChip("已归档",model.archived,{model.loadHistory(true)},enabled=!busy)
+        } else {
+            TextButton({selected=emptySet()},enabled=!busy){Text("取消")}
+            Text("已选 "+selected.size,Modifier.weight(1f))
+            TextButton({selected=sessions.map {it.text("id")}.toSet()},enabled=!busy){Text("全选")}
+            TextButton({model.archive(selected)},enabled=!busy){Text(if(model.archived)"恢复" else "归档")}
+        }
+    }
     LazyColumn(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (!busy && sessions.isEmpty()) item { Text("还没有历史对话") }
+        if (!busy && sessions.isEmpty()) item { Text(if(model.archived)"暂无归档对话" else "还没有历史对话") }
         items(sessions, key = { it.text("id") }) { session ->
-            DeskSettingRow(session.text("title", "对话"), session.text("updated_at", "").take(10),
-                { open(session.text("id")) }, enabled = !busy)
+            val id=session.text("id")
+            val checked=id in selected
+            fun toggle(){selected=if(checked) selected-id else selected+id}
+            Surface(shape=deskPanelShape(),border=deskPanelBorder(),
+                color=if(checked) MaterialTheme.colorScheme.tertiaryContainer else deskPanelColor()) {
+                Row(Modifier.fillMaxWidth().combinedClickable(enabled=!busy,onLongClickLabel="选择对话",
+                    onLongClick={toggle()},onClick={if(selected.isEmpty())model.open(id) else toggle()})
+                    .padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
+                    if(selected.isNotEmpty()) Checkbox(checked,null)
+                    Column(Modifier.weight(1f)) {
+                        Text(session.text("title","对话"),maxLines=2,overflow=TextOverflow.Ellipsis)
+                        Text(session.text("updated_at","").take(10),style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
         }
     }
 }
@@ -207,42 +234,12 @@ private fun AssistantHistory(
 private fun AssistantConversation(model: AssistantModel, recording: Boolean, onOperation: (String) -> Unit, openSteps: () -> Unit, modifier: Modifier) {
     val list = rememberLazyListState()
     val last = model.lines.lastIndex
-    val skin=LocalDeskSkin.current
     val colors=MaterialTheme.colorScheme
-    val userColor=when(skin) {
-        "paper" -> Color(0xFF704A32)
-        "air" -> Color(0xFF69B4ED)
-        "iris" -> Color(0xFF9365D0)
-        "glass" -> Color(0xFF1D6D9E)
-        else -> Color(0xFF2F805B)
-    }
-    val assistantColor=when(skin) {
-        "paper" -> Color(0xFFFFFCF6)
-        "air" -> Color(0xFFE7F3FD)
-        "iris" -> Color(0xFFF2EDFA)
-        "glass" -> Color(0xFF122F4D)
-        else -> Color(0xFF173B31)
-    }
-    val userShape=when(skin) {
-        "air" -> RoundedCornerShape(topStart=22.dp,topEnd=22.dp,bottomStart=22.dp,bottomEnd=7.dp)
-        "iris" -> RoundedCornerShape(topStart=22.dp,topEnd=22.dp,bottomStart=7.dp,bottomEnd=22.dp)
-        "glass" -> RoundedCornerShape(15.dp)
-        "ink" -> RoundedCornerShape(13.dp)
-        else -> RoundedCornerShape(19.dp)
-    }
-    val assistantShape=when(skin) {
-        "air" -> RoundedCornerShape(topStart=22.dp,topEnd=22.dp,bottomStart=7.dp,bottomEnd=22.dp)
-        "iris" -> RoundedCornerShape(topStart=22.dp,topEnd=22.dp,bottomStart=22.dp,bottomEnd=7.dp)
-        "glass" -> RoundedCornerShape(15.dp)
-        "ink" -> RoundedCornerShape(13.dp)
-        else -> RoundedCornerShape(19.dp)
-    }
-    val bubbleBorder=when(skin) {
-        "iris" -> BorderStroke(1.dp,Color(0xFFD9C8ED))
-        "glass" -> BorderStroke(1.dp,Color(0xFF5BDFFF).copy(alpha=.58f))
-        "ink" -> BorderStroke(1.dp,Color(0xFF73B58F).copy(alpha=.32f))
-        else -> null
-    }
+    val userColor=Color(0xFF704A32)
+    val assistantColor=MaterialTheme.colorScheme.surface
+    val userShape=RoundedCornerShape(19.dp)
+    val assistantShape=RoundedCornerShape(19.dp)
+    val bubbleBorder=null
     LaunchedEffect(model.lines.size, model.progress) {
         if (last >= 0) list.scrollToItem(last)
     }
@@ -256,8 +253,8 @@ private fun AssistantConversation(model: AssistantModel, recording: Boolean, onO
                     Surface(
                         modifier=Modifier.fillMaxWidth(.88f),
                         color=userColor,shape=userShape,
-                        border=if(skin=="glass") BorderStroke(1.dp,Color(0xFF8BEAFF)) else null,
-                        shadowElevation=if(skin=="paper"||skin=="air") 1.dp else 0.dp
+                        border=null,
+                        shadowElevation=1.dp
                     ) {
                         Column(Modifier.padding(horizontal=14.dp,vertical=12.dp)) {
                             SelectionContainer {
@@ -270,30 +267,24 @@ private fun AssistantConversation(model: AssistantModel, recording: Boolean, onO
             } else {
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),
                     verticalAlignment=Alignment.Top) {
-                    val avatarColor=when(skin) {
-                        "paper" -> Color(0xFFE6D7C5)
-                        "air" -> Color(0xFFD7EDFF)
-                        "iris" -> Color(0xFFE4D8F4)
-                        "glass" -> Color(0xFF1D628A)
-                        else -> Color(0xFF285F4B)
-                    }
+                    val avatarColor=colors.tertiaryContainer
                     Surface(shape=CircleShape,color=avatarColor,modifier=Modifier.size(30.dp),
-                        border=if(skin=="glass") BorderStroke(1.dp,Color(0xFF6BE7FF)) else null) {
+                        border=null) {
                         Box(contentAlignment=Alignment.Center) {
                             Icon(painterResource(R.drawable.desk_assist),null,Modifier.size(19.dp),
-                                tint=if(skin=="glass"||skin=="ink") Color(0xFFB7F0FF) else colors.primary)
+                                tint=colors.primary)
                         }
                     }
                     Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(7.dp)) {
                         Surface(
                             modifier=Modifier.fillMaxWidth(),
                             color=assistantColor,shape=assistantShape,border=bubbleBorder,
-                            shadowElevation=if(skin=="glass") 5.dp else if(skin=="paper"||skin=="air") 1.dp else 0.dp
+                            shadowElevation=1.dp
                         ) {
                             Column(Modifier.padding(horizontal=14.dp,vertical=11.dp),
                                 verticalArrangement=Arrangement.spacedBy(5.dp)) {
                                 Text("MyAgent",style=MaterialTheme.typography.labelSmall,
-                                    color=if(skin=="glass") Color(0xFF83E6FF) else colors.primary)
+                                    color=colors.primary)
                                 SelectionContainer {
                                     Text(line.text,style=MaterialTheme.typography.bodyLarge,color=colors.onSurface)
                                 }

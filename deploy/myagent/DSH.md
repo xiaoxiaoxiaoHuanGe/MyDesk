@@ -22,7 +22,15 @@ MyDesk 3.3.0 使用认证接口连接常驻的北京宿主机服务。Python SDK
 
 1. 北京采用专用无登录系统账户 mydesk-dsh，无 sudo 或 Docker 组权限。在 /usr/local/lib/mydesk-dsh-320 下安装 root 管理的 Python 3.12 虚拟环境 python、deepseek-harness-sdk 0.3.0rc2 和匹配 runtime wheel。runtime/node_modules 中安装匹配的 @deepseek-ai/dsh 0.3.0-rc.2、node-linux-x64 24.22.3、@deepseek-ai/node-addon-system-linux-x64 0.1.2 和对应 GNU 原生依赖。核对依赖完整性，保留 node、bin.js 与 landlock-run 执行位。将 dsh_worker.py 安装为 worker.py。主机内核可能仅支持部分 Landlock 约束，须同时保留系统服务的独立用户、文件保护和私有网络。
 2. 建立 /var/lib/mydesk-dsh，0700 归 mydesk-dsh。它保存普通对话的工作文件。单独备份需要保留的工作目录，删除聊天记录不会清理这些文件。宿主机 /opt/myagent/dsh-230/bridge 归 UID 10001 且权限 0700，在网关内只读挂载到 /dsh。安装 mydesk-dsh.socket 和 mydesk-dsh.service 到 /etc/systemd/system。运行 systemctl daemon-reload 和 systemctl enable --now mydesk-dsh.socket mydesk-dsh.service，检查 host.sock 属主与服务 PID，随后更新 MyAgent 网关。原生工具运行于北京宿主机，不直接持有模型密钥。系统服务受限，受保护日志与受控修改走 MCP。
-   洛杉矶保持认证心跳。同步部署 node.py、repair_la.py，并保持 myagent-repair.path 启用。北京执行器同时更新 host_ops.py 和 repair_la.py。la_inspect 通过现有签名与回执路径读取单元并汇总日志，不回传原文。la_restart 仅对符合条件、启动标识未变且仍然失败的单元申请恢复。高风险服务受保护，Kdump 保留专项审批。节点无通用远程命令执行端口。旧容器镜像和监听已退役。回退到 3.1 需要先重建旧镜像和 native.sock，再恢复旧网关镜像，保留工作目录及审批记录。
+   洛杉矶保持认证心跳。同步部署 node.py、repair_la.py，并保持 myagent-repair.path 启用。北京执行器同时更新 host_ops.py、host_script.py 和 repair_la.py。la_inspect 通过现有签名与回执路径读取单元并汇总日志，不回传原文。la_restart 仅对符合条件、启动标识未变且仍然失败的单元申请恢复。高风险服务受保护，Kdump 保留专项审批。节点无通用远程命令执行端口。旧容器镜像和监听已退役。回退到 3.1 需要先重建旧镜像和 native.sock，再恢复旧网关镜像，保留工作目录及审批记录。
+
+### 4.2 北京主机脚本
+
+普通 Bash 仍以服务账号在独立工作区执行。生产脚本需要 systemd-run 和配套审批执行器。只在可信个人实例启用，保护好登录设备。手机显示操作目标和风险摘要，允许后脚本将以 root 权限访问网络、Docker 和业务文件。摘要由模型生成，可能遗漏风险。遇到不明请求请拒绝。禁止把密钥写到脚本、命令输出或对话里。
+
+同一任务优先将检查、条件修复、验证和失败回退合并提交。单独的生产诊断限首次申请，重复脚本不再申请，新变更仍需授权。重要 DNS 等操作保留二次确认。
+
+脚本提交时冻结内容，单次批准有效期 15 分钟。程序以 bash -euo pipefail 运行，最长 300 秒，工作区文件限 12000 字节。执行结果交还模型复核，每个新脚本都要重新批准。超时和非零退出可能有部分修改，请先检查现场。工作区文件以外的依赖不会自动冻结。
 3. 模型 API 凭据仅保留在 MyAgent。DSH 每次启动临时会话，通过本地模型适配器和 MCP 请求数据。OpenAI 使用 Responses API，禁止服务器侧存储请求。DeepSeek 使用官方直连兼容接口。密钥分开验证、加密保存。主服务调度聊天、历史记录、审批和事件，无需开放 DSH 网页。
 4. 独立的 OpenAI 代理仅监听回环地址。路由映射放在私有的 `openai-route/routes.json`，使用由 name 与 port 组成的数组，端口从 17901 连续编号，最多 8 条。每个本地入口仅允许目标 api.openai.com。入口配置和真实凭据由主机管理，禁止加入源码。邮件代理保持独立。
 5. 主线路和当前线路每分钟检测一次，约十分钟轮检全部线路。两次失败后实测其余路径并选用可用备用线路，主线连续三次成功再切回。手动检测不增加故障计数。检查 API 可达性不能证明余额、模型权限或推理请求一定正常。所有路径依赖同一最终出口时，该出口仍然可能成为单点故障。

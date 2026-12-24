@@ -622,6 +622,8 @@ def create_app(directory, scheduling=True, trusted_proxies=()):
             await rt.recover()
             async def deliver_native():await native.drain(now_utc())
             tasks=[asyncio.create_task(background(rt.tick,15)),asyncio.create_task(background(rt.refresh,60)),asyncio.create_task(background(rt.refresh_quote,60)),asyncio.create_task(background(deliver_native,5))] if scheduling else []
+            if scheduling:
+                tasks.append(asyncio.create_task(background(rt.refresh_delta,300)))
             tasks.append(asyncio.create_task(inbox_updates()))
             bridge=await socket_server(link/'desk.sock',DeskTools(rt)) if link.is_dir() else None
             try:

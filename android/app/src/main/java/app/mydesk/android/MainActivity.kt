@@ -80,7 +80,7 @@ class MainActivity: ComponentActivity() {
         setContent {
             val state by graph.state.collectAsStateWithLifecycle()
             val localIp by localIpModel.state.collectAsStateWithLifecycle()
-            val dark=state.skin in setOf("glass","ink") || state.theme == "dark" || (state.theme == "system" && isSystemInDarkTheme())
+            val dark=state.theme == "dark" || (state.theme == "system" && isSystemInDarkTheme())
             LaunchedEffect(localIp,state.authenticated) {
                 if(state.authenticated) DeskWidget.saveIp(graph,localIp)
             }
@@ -90,7 +90,7 @@ class MainActivity: ComponentActivity() {
                     isAppearanceLightNavigationBars=!dark
                 }
             }
-            DeskAppTheme(state.skin,dark) {
+            DeskAppTheme(dark) {
                 Box(Modifier.fillMaxSize()) {
                     if (!state.authenticated) LoginScreen(state) { server,user,password -> graph.perform("login") { graph.login(server,user,password) } }
                     else Workbench(state,graph,localIp,localIpModel::refresh,notify={ if (Build.VERSION.SDK_INT >= 33) notifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS) else openNotifications() },
@@ -242,7 +242,7 @@ class MainActivity: ComponentActivity() {
         val target=NotificationNavigation.target(intent,snapshot)
         val page=when {
             shortcut=="new_reminder" || shortcut=="reminders" -> DeskPage.REMINDERS
-            shortcut=="steps" -> DeskPage.TOOLS
+            shortcut=="steps" || shortcut=="delta" -> DeskPage.TOOLS
             shortcut!=null -> DeskPage.WORKBENCH
             target.section==NotificationSection.REMINDERS -> DeskPage.REMINDERS
             target.section in setOf(NotificationSection.STEPS,NotificationSection.SERVERS,NotificationSection.TASKS,NotificationSection.NETWORK) -> DeskPage.TOOLS
@@ -257,6 +257,7 @@ class MainActivity: ComponentActivity() {
         mailbox=""
         if(shortcut!=null) {
             when(shortcut) {
+                "delta"->section=DeltaTitle
                 "agent"->{voice=false;assistant=true}
                 "voice"->{voice=isTrustedVoiceShortcut(graph.context,intent);assistant=true}
                 "ip"->showIp=true
@@ -319,6 +320,7 @@ class MainActivity: ComponentActivity() {
     val detailReminder=state.reminders.firstOrNull {it.id == detailReminderId}
     val command: (String,JsonObject)->Unit={action,payload->
         val key=when {
+            action.startsWith("delta/")->"delta"
             action.startsWith("wxstep/")->"steps"
             action=="reminder/repeat"->"reminder:"+payload.text("id")
             else->action
@@ -394,6 +396,8 @@ class MainActivity: ComponentActivity() {
                 if(showSteps) {
                     StepsPage(snapshot,"steps" in state.operations,"",stepsSection,{stepsSection=it},command,
                         graph::loadStepHistory,open,navigationKey=stepsNavigation,showTitle=false)
+                } else if (!history && section == DeltaTitle) {
+                    DeltaPage(snapshot,"delta" in state.operations,!state.connected,command)
                 } else if (!history && section == ManagementTitle) {
                     val session = graph.assistantSession()
                     if (session != null) key(session) {
@@ -439,7 +443,7 @@ class MainActivity: ComponentActivity() {
                               issueAgentCommand=graph::issueAgentCommand) }
                           "备份与恢复"->item { BackupSettings(graph,settingsModel::reload,enabled=!settingsState.busy) }
                           else->{
-                            item {WorkbenchLink("外观主题",deskSkinTitle(state.skin)) {appearance=true}}
+                            item {WorkbenchLink("外观主题","暖白 · Paper") {appearance=true}}
                             item {WorkbenchLink("MyAgent","模型、服务器代理与语音") {assistantSettings=true}}
                             item {WorkbenchLink("服务接入","邮箱、GitHub、服务器与网络") {section="服务接入"}}
                             item {WorkbenchLink("通知与后台接收","通知来源、提醒权限与后台服务") {section="通知与后台接收"}}
@@ -555,6 +559,7 @@ class MainActivity: ComponentActivity() {
                                 else->"每日计划与提交记录"
                             }
                             item {WorkbenchLink("微信步数",stepCaption,::openSteps)}
+                            item {WorkbenchLink(DeltaTitle,deltaBoard(snapshot,offline=!state.connected).caption) {section=DeltaTitle}}
                             val tasks=snapshot.rows("tasks")
                             val errors=tasks.count {it.text("status") in setOf("failed","warning","unknown")}
                             val servers=snapshot.obj("feeds").obj("servers").obj("data").rows("items")
@@ -783,12 +788,10 @@ internal fun status(value: String) = mapOf("pending" to "等待提醒","snoozed"
 }
 
 @Composable internal fun WorkbenchLink(title:String,subtitle:String,onClick:()->Unit) {
-    val skin=LocalDeskSkin.current
-    Surface(onClick=onClick,color=deskPanelColor(skin),shape=deskPanelShape(skin),
-        border=deskPanelBorder(skin),shadowElevation=deskPanelElevation(skin).dp,modifier=Modifier.fillMaxWidth()) {
+    Surface(onClick=onClick,color=deskPanelColor(),shape=deskPanelShape(),
+        border=deskPanelBorder(),shadowElevation=deskPanelElevation().dp,modifier=Modifier.fillMaxWidth()) {
         Row(Modifier.padding(horizontal=17.dp,vertical=15.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-            if(skin=="iris" || skin=="ink") Box(Modifier.width(3.dp).height(34.dp)
-                .background(if(skin=="iris") Color(0xFFB58BEA) else Color(0xFF79B69A),RoundedCornerShape(3.dp)))
+
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
                 Text(title,style=MaterialTheme.typography.titleMedium)
                 Text(subtitle,style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
@@ -800,22 +803,15 @@ internal fun status(value: String) = mapOf("pending" to "等待提醒","snoozed"
 
 @Composable internal fun IpSummary(state:LocalIpState,refresh:()->Unit,openDetails:()->Unit) {
     val result=state.preferredExit
-    val skin=LocalDeskSkin.current
     val colors=MaterialTheme.colorScheme
-    val bg=when(skin) {
-        "glass" -> Color(0xFF173B61).copy(alpha=.88f)
-        "ink" -> Color(0xFF183A32)
-        "iris" -> Color(0xFFECE5F7)
-        "air" -> Color(0xFFDCEEFF)
-        else -> Color(0xFFF1E6D7)
-    }
+    val bg=colors.tertiaryContainer
     val dot=when {
         state.busy -> Color(0xFFE0A33A)
         result!=null -> Color(0xFF35C77B)
         else -> colors.error
     }
     Surface(shape=RoundedCornerShape(18.dp),color=bg,
-        border=if(skin=="glass") BorderStroke(1.dp,Color(0xFF4BDFFF).copy(alpha=.28f)) else null,
+        border=null,
         modifier=Modifier.fillMaxWidth().padding(horizontal=8.dp)) {
         Row(Modifier.fillMaxWidth().heightIn(min=48.dp).padding(start=11.dp,end=4.dp),
             verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp)) {

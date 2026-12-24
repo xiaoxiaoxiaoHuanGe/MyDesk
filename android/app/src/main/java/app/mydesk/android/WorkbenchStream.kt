@@ -96,12 +96,7 @@ internal fun workbenchFeed(snapshot:JsonObject): List<FeedEntry> {
 @Composable internal fun messageSurface(): Color = deskPanelColor()
 
 @Composable internal fun FeedFilters(selected:String,select:(String)->Unit) {
-    val skin=LocalDeskSkin.current
-    val glass=skin=="glass"
-    Row(Modifier.fillMaxWidth().then(if(glass) Modifier
-        .clip(RoundedCornerShape(17.dp)).background(Color(0xFF0B2540).copy(alpha=.74f))
-        .border(1.dp,Color(0xFF3ECDF2).copy(alpha=.22f),RoundedCornerShape(17.dp)).padding(4.dp) else Modifier),
-        horizontalArrangement=Arrangement.spacedBy(if(glass) 4.dp else 6.dp)) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement=Arrangement.spacedBy(6.dp)) {
         for(label in listOf("全部","邮件","自动任务","通知")) {
             DeskThemeChip(label,selected==label,{select(label)},
                 modifier=Modifier.weight(if(label=="自动任务") 1.5f else 1f))
@@ -166,14 +161,13 @@ internal fun workbenchFeed(snapshot:JsonObject): List<FeedEntry> {
         else->if(failed>0) Icons.Default.Warning else Icons.Default.CheckCircle
     }
     var expanded by rememberSaveable(entry.id) { mutableStateOf(false) }
-    val skin=LocalDeskSkin.current
     val colors=MaterialTheme.colorScheme
     val tint=if(failed>0) colors.error else colors.primary
-    val shape=deskPanelShape(skin)
+    val shape=deskPanelShape()
     Surface(
-        modifier=Modifier.fillMaxWidth().then(if(skin=="glass") Modifier.shadow(7.dp,shape) else Modifier),
-        shape=shape,color=deskPanelColor(skin),border=deskPanelBorder(skin),
-        shadowElevation=deskPanelElevation(skin).dp
+        modifier=Modifier.fillMaxWidth(),
+        shape=shape,color=deskPanelColor(),border=deskPanelBorder(),
+        shadowElevation=deskPanelElevation().dp
     ) {
         Column {
             Row(Modifier.fillMaxWidth().clickable {
@@ -187,31 +181,15 @@ internal fun workbenchFeed(snapshot:JsonObject): List<FeedEntry> {
                 }
             }.padding(horizontal=15.dp,vertical=14.dp),verticalAlignment=Alignment.CenterVertically,
                 horizontalArrangement=Arrangement.spacedBy(11.dp)) {
-                when(skin) {
-                    "paper" -> Surface(shape=CircleShape,color=Color(0xFFE8D8C3),modifier=Modifier.size(34.dp)) {
-                        Box(contentAlignment=Alignment.Center){Icon(icon,null,tint=if(failed>0) colors.error else Color(0xFF765137),modifier=Modifier.size(18.dp))}
-                    }
-                    "air" -> Surface(shape=RoundedCornerShape(13.dp),color=Color(0xFFD9EDFF),modifier=Modifier.size(38.dp)) {
-                        Box(contentAlignment=Alignment.Center){Icon(icon,null,tint=Color(0xFF1677D2),modifier=Modifier.size(19.dp))}
-                    }
-                    "iris" -> Surface(shape=RoundedCornerShape(topStart=15.dp,topEnd=15.dp,bottomEnd=5.dp,bottomStart=15.dp),
-                        color=Color(0xFFE6D9F6),modifier=Modifier.size(38.dp)) {
-                        Box(contentAlignment=Alignment.Center){Icon(icon,null,tint=Color(0xFF7547BD),modifier=Modifier.size(19.dp))}
-                    }
-                    "glass" -> Surface(shape=CircleShape,color=Color(0xFF1C5A84),border=BorderStroke(1.dp,Color(0xFF6BE7FF).copy(alpha=.5f)),
-                        modifier=Modifier.size(36.dp)) {
-                        Box(contentAlignment=Alignment.Center){Icon(icon,null,tint=Color(0xFF9CEEFF),modifier=Modifier.size(18.dp))}
-                    }
-                    else -> Surface(shape=CircleShape,color=Color(0xFF2C6650),modifier=Modifier.size(36.dp)) {
-                        Box(contentAlignment=Alignment.Center){Icon(icon,null,tint=Color(0xFFB8E8C9),modifier=Modifier.size(18.dp))}
-                    }
+                Surface(shape=CircleShape,color=colors.tertiaryContainer,modifier=Modifier.size(34.dp)) {
+                    Box(contentAlignment=Alignment.Center){Icon(icon,null,tint=if(failed>0) colors.error else colors.onTertiaryContainer,modifier=Modifier.size(18.dp))}
                 }
                 Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
                     Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                         Text(source,style=MaterialTheme.typography.labelMedium,
-                            color=if(skin=="glass") Color(0xFF83E6FF) else tint,maxLines=1,overflow=TextOverflow.Ellipsis,
+                            color=tint,maxLines=1,overflow=TextOverflow.Ellipsis,
                             modifier=Modifier.weight(1f,fill=false))
-                        if(unread) Box(Modifier.size(6.dp).background(if(skin=="glass") Color(0xFF4FE4FF) else tint,CircleShape))
+                        if(unread) Box(Modifier.size(6.dp).background(tint,CircleShape))
                     }
                     Text(title,style=MaterialTheme.typography.bodyLarge,
                         fontWeight=if(unread) FontWeight.Bold else FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis)

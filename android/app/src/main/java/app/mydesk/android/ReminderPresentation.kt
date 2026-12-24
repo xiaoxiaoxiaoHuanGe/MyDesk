@@ -20,23 +20,10 @@ import androidx.compose.ui.unit.dp
 import java.time.Instant
 
 @Composable internal fun DeskStateBadge(label: String,alert: Boolean=false) {
-    val skin=LocalDeskSkin.current
     val colors=MaterialTheme.colorScheme
-    val bg=if(alert) colors.errorContainer else when(skin) {
-        "paper" -> Color(0xFFE9D8C4)
-        "air" -> Color(0xFFDCEEFF)
-        "iris" -> Color(0xFFE5D9F5)
-        "glass" -> Color(0xFF1B567B)
-        else -> Color(0xFF285D46)
-    }
-    val fg=if(alert) colors.onErrorContainer else when(skin) {
-        "paper" -> Color(0xFF704A32)
-        "air" -> Color(0xFF1768B2)
-        "iris" -> Color(0xFF7045B1)
-        "glass","ink" -> Color(0xFFC2F0FF)
-        else -> colors.onPrimaryContainer
-    }
-    Surface(shape=when(skin) {"glass"->RoundedCornerShape(9.dp);"ink"->RoundedCornerShape(7.dp);else->MaterialTheme.shapes.small},color=bg) {
+    val bg=if(alert) colors.errorContainer else Color(0xFFE9D8C4)
+    val fg=if(alert) colors.onErrorContainer else Color(0xFF704A32)
+    Surface(shape=MaterialTheme.shapes.small,color=bg) {
         Text(label,modifier=Modifier.padding(horizontal=9.dp,vertical=5.dp),style=MaterialTheme.typography.labelSmall,color=fg)
     }
 }
@@ -55,11 +42,10 @@ internal fun reminderTime(value: String,zone: String,fullDate: Boolean=false): S
 }.getOrDefault("尚未同步")
 
 @Composable internal fun ReminderCard(reminder: Reminder,zone: String,busy: Boolean,focused: Boolean=false,detail: (()->Unit)?=null,action: (String,Int)->Unit) {
-    val skin=LocalDeskSkin.current
-    val shape=deskPanelShape(skin)
-    Surface(Modifier.fillMaxWidth(),shape=shape,color=deskPanelColor(skin),
-        border=if(focused) BorderStroke(1.dp,MaterialTheme.colorScheme.primary) else deskPanelBorder(skin),
-        shadowElevation=deskPanelElevation(skin).dp) {
+    val shape=deskPanelShape()
+    Surface(Modifier.fillMaxWidth(),shape=shape,color=deskPanelColor(),
+        border=if(focused) BorderStroke(1.dp,MaterialTheme.colorScheme.primary) else deskPanelBorder(),
+        shadowElevation=deskPanelElevation().dp) {
         Column(Modifier.padding(horizontal=16.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(4.dp)) {
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically) {
                 FlowRow(Modifier.weight(1f),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalArrangement=Arrangement.spacedBy(4.dp),itemVerticalAlignment=Alignment.CenterVertically) {

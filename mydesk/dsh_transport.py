@@ -142,7 +142,7 @@ async def run_harness(path,task,config,provider,tools,meter,progress,router=None
             msg=json.loads(line)
             if msg['kind']=='model':
                 count+=1
-                if count>14:raise ValueError('本轮调用已达上限，请缩小任务范围')
+                if count>64:raise ValueError('本阶段已达到 64 次模型调用上限，工作区文件仍保留。')
                 issued=NativeCalls()
                 body=request_body(config,provider,msg['body'],image,bool(native))
                 if 'tools' in body and hasattr(tools,'model_tools'):
@@ -182,14 +182,17 @@ async def run_harness(path,task,config,provider,tools,meter,progress,router=None
                 if native:tools.trace.append(('单次批准 · ' if approved else '未批准 · ')+name)
             elif msg['kind']=='tool':
                 calls+=1
-                if calls>28:raise ValueError('本轮工具调用次数已达上限')
+                if calls>128:raise ValueError('本阶段工具调用次数已达上限')
                 name=msg['name']
                 progress(tools.label(name),'')
                 try:
                     payload=await tools.invoke(name,msg['args'])
                 except ValueError as error:
                     await send({'result':str(error)[:180],'error':True})
-                else:await send({'result':payload})
+                else:
+                    await send({'result':payload})
+                    if name=='host_script' and (getattr(tools,'maintenance',None) or {}).get('action')=='host_script':
+                        return '生产脚本待审核'
             elif msg['kind']=='end':
                 if count==0 or not msg['reply']:raise ValueError('未收到完整的回答')
                 return msg['reply'][:18000]

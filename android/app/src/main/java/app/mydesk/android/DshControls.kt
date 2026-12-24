@@ -29,31 +29,18 @@ internal fun modeTitle(id:String) = when(id) {
 @Composable
 internal fun EngineTitle(model: AssistantModel, enabled: Boolean, modifier: Modifier=Modifier) {
     val selected=model.engine.text("provider","openai")
-    val skin=LocalDeskSkin.current
     val colors=MaterialTheme.colorScheme
-    val chipShape=when(skin) {
-        "air" -> RoundedCornerShape(22.dp)
-        "iris" -> RoundedCornerShape(topStart=16.dp,topEnd=16.dp,bottomEnd=6.dp,bottomStart=16.dp)
-        "glass" -> RoundedCornerShape(12.dp)
-        "ink" -> RoundedCornerShape(10.dp)
-        else -> RoundedCornerShape(17.dp)
-    }
-    val chipColor=when(skin) {
-        "paper" -> Color(0xFFEDE0CF)
-        "air" -> Color(0xFFDDEEFF)
-        "iris" -> Color(0xFFE9DDF7)
-        "glass" -> Color(0xFF163F61)
-        else -> Color(0xFF214C3A)
-    }
+    val chipShape=RoundedCornerShape(17.dp)
+    val chipColor=colors.tertiaryContainer
     Row(modifier.heightIn(min=46.dp),verticalAlignment=Alignment.CenterVertically) {
         Text("MyAgent",style=MaterialTheme.typography.titleLarge,maxLines=1)
         Spacer(Modifier.width(5.dp))
         Surface(onClick={model.enginePanel=true},enabled=enabled,shape=chipShape,
-            color=chipColor,border=if(skin=="glass") BorderStroke(1.dp,Color(0xFF55DDF7).copy(alpha=.55f)) else null) {
+            color=chipColor,border=null) {
             Row(Modifier.padding(horizontal=7.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically) {
                 Text(modelLabel(model.engine.text("model",if(selected=="deepseek")"DeepSeek" else "OpenAI"))+" · "+effortName(model.engine.text("effort")),
                     style=MaterialTheme.typography.labelMedium,
-                    color=if(skin=="glass"||skin=="ink") Color(0xFFBCEFFF) else colors.primary,
+                    color=colors.primary,
                     maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f,fill=false))
                 Icon(androidx.compose.ui.res.painterResource(R.drawable.agent_down),"切换模型与线路检测",Modifier.size(16.dp))
             }
@@ -144,31 +131,42 @@ internal fun EnginePanel(
     }
 }
 
+internal fun JsonObject.approvalSummary():Pair<String,String> {
+    val reply=text("reply","")
+    fun field(prefix:String)=reply.lineSequence().firstOrNull { it.startsWith(prefix) }?.removePrefix(prefix)?.trim().orEmpty()
+    return when(text("progress","")) {
+        "生产脚本审批" -> ("北京 · "+field("目标：")).takeIf {field("目标：").isNotBlank()}.orEmpty() to
+            ("管理员权限 · "+field("影响：").ifBlank { "可能影响线上服务和文件。" })
+        "DSH 原生工具审批" -> field("目标：").ifBlank { "允许 MyAgent 在北京主机上执行额外操作？" } to
+            field("影响：").ifBlank { "可访问服务账号的文件，无管理员权限。" }
+        else -> reply to ""
+    }
+}
+
 @Composable
 internal fun DshRunControls(data:JsonObject,busy:Boolean,action:(String,Boolean,String)->Unit) {
     var writing by remember { mutableStateOf(false) }
     var addition by remember { mutableStateOf("") }
     val awaiting=data.text("state")=="approval"
-    val decisionId=data.text("approval_id")
-    val nativeRequest=data.text("progress")=="DSH 原生工具审批"
-    var review by remember(decisionId) { mutableStateOf(false) }
-    if (awaiting && review) {
-        AlertDialog(
-            onDismissRequest={review=false},
-            shape=deskPanelShape(),containerColor=deskPanelColor(),
-            titleContentColor=MaterialTheme.colorScheme.onSurface,textContentColor=MaterialTheme.colorScheme.onSurfaceVariant,
-            title={Text(if(nativeRequest) "允许本次 DSH 操作？" else "核对本次操作")},
-            text={
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Text(data.text("reply"),style=MaterialTheme.typography.bodyMedium)
+    val decisionId=data.text("approval_id","")
+    if(awaiting) {
+        val summary=data.approvalSummary()
+        key(decisionId) {
+            Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.fillMaxWidth().heightIn(max=170.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement=Arrangement.spacedBy(6.dp)) {
+                    Text(summary.first,style=MaterialTheme.typography.bodyLarge)
+                    if(summary.second.isNotBlank()) Text(summary.second,style=MaterialTheme.typography.bodyMedium,
+                        color=MaterialTheme.colorScheme.error)
                 }
-            },
-            dismissButton={TextButton({review=false}) { Text("返回") }},
-            confirmButton={TextButton({
-                review=false
-                action("decision",true,decisionId)
-            },enabled=!busy && decisionId.isNotBlank()) { Text("仅批准本次") }}
-        )
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                    DeskOutlinedButton({action("decision",false,decisionId)},Modifier.weight(1f),enabled=!busy && decisionId.isNotBlank()){Text("拒绝")}
+                    DeskButton({action("decision",true,decisionId)},Modifier.weight(1f),
+                        enabled=!busy && decisionId.isNotBlank() && summary.first.isNotBlank()){Text("允许")}
+                }
+            }
+        }
+        return
     }
     val trace=(data["trace"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.content }
     var details by remember(data.text("request_id")) { mutableStateOf(false) }
@@ -182,18 +180,13 @@ internal fun DshRunControls(data:JsonObject,busy:Boolean,action:(String,Boolean,
             } },confirmButton={TextButton({details=false}){Text("返回")}})
     }
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-        if(awaiting) {
-            DeskOutlinedButton({action("decision",false,decisionId)},Modifier.weight(1f),enabled=!busy){Text("拒绝")}
-            DeskButton({review=true},Modifier.weight(1f),enabled=!busy && decisionId.isNotBlank()){Text(if(nativeRequest) "核对命令" else "查看并确认")}
-        } else {
             CircularProgressIndicator(Modifier.size(16.dp),strokeWidth=2.dp)
             Text(data.text("progress","正在执行"),Modifier.weight(1f),style=MaterialTheme.typography.bodySmall,
                 maxLines=2,overflow=TextOverflow.Ellipsis)
             DeskOutlinedButton({writing=true},enabled=!busy && data.text("state")=="running"){Text("补充")}
             DeskOutlinedButton({action("interrupt",false,"")},enabled=!busy){Text("停止")}
-        }
     }
-    if(writing && !awaiting) AlertDialog(onDismissRequest={writing=false},shape=deskPanelShape(),containerColor=deskPanelColor(),
+    if(writing) AlertDialog(onDismissRequest={writing=false},shape=deskPanelShape(),containerColor=deskPanelColor(),
         titleContentColor=MaterialTheme.colorScheme.onSurface,textContentColor=MaterialTheme.colorScheme.onSurfaceVariant,title={Text("补充要求")},
         text={DeskTextField(addition,{if(it.length<=600)addition=it},Modifier.fillMaxWidth(),minLines=2,maxLines=6)},
         dismissButton={TextButton({writing=false}){Text("取消")}},

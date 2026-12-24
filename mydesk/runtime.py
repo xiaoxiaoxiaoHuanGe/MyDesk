@@ -12,6 +12,7 @@ from .mail_proxy import MailProxyError
 from .github_checkins import CheckinPoller, task_binding, legacy_binding
 from .daily_quote import poll_quote, next_quote, FALLBACK
 from .agent import AgentStore
+from . import delta
 from .inbox import Inbox
 from .step_plans import StepPlans
 from .attention import actionable_attention
@@ -38,6 +39,8 @@ class Runtime:
         self.last_mail_poll = None
         self.mail_detail_limit = asyncio.Semaphore(2)
         self.quote_lock=asyncio.Lock()
+        self.delta_lock=asyncio.Lock()
+        self.delta_checked=None
         self.quote_prefetch_lock=asyncio.Lock()
         self.quote_previews={}
         self.configure_checkins()
@@ -158,7 +161,23 @@ class Runtime:
                 destination={'type':'myagent','id':event['id']}))
         acknowledged=await self.steps_db('acknowledged')
         state['attention']=[item for item in state['attention'] if item.get('ack_token') not in acknowledged]
+        board=state['feeds'].pop('delta_board',{}).get('data',{})
+        levels=state['feeds'].pop('delta_levels',{}).get('data',{})
+        state['feeds']['delta']={'data':delta.view(board,levels,now)}
         return state
+
+    async def refresh_delta(self,force=False):
+        async with self.delta_lock:
+            now=now_utc()
+            previous=await self.db('feed_data','delta_board')
+            interval=20 if force else 300
+            if self.delta_checked and 0 <= (now-self.delta_checked).total_seconds()<interval:
+                return
+            updated=await delta.refresh(previous,now)
+            self.delta_checked=now
+            if previous!=updated:
+                await self.db('set_feed','delta_board',updated,now)
+                await self.publish()
 
     async def recover(self):
         for job in await self.db('active_jobs'):
@@ -170,6 +189,20 @@ class Runtime:
         now = now or now_utc()
         if action == 'snapshot':
             return await self.snapshot(now)
+        if action=='delta/refresh':
+            await self.refresh_delta(force=True)
+            return {'ok':True}
+        if action=='delta/level':
+            name,level=payload.get('place'),payload.get('level')
+            if name not in delta.STATIONS or type(level)!=int or level not in (1,2,3):
+                raise ValueError('请选择制造台和 1 至 3 级')
+            async with self.delta_lock:
+                levels={k:3 for k in delta.STATIONS}
+                levels.update(await self.db('feed_data','delta_levels'))
+                levels[name]=level
+                await self.db('set_feed','delta_levels',levels,now)
+            await self.publish()
+            return {'ok':True}
         if action == 'quote/preview':
             # Fetch outside the commit lock. Store only a bounded set of server-issued candidates.
             from uuid import uuid4

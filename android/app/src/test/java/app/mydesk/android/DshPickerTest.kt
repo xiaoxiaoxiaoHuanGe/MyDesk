@@ -77,10 +77,24 @@ class DshPickerTest {
         } }
         compose.onNodeWithText("拒绝").assertIsDisplayed()
         assertEquals("",decision)
-        compose.onNodeWithText("查看并确认").performClick()
         compose.onNodeWithText("删除提醒").assertIsDisplayed()
         assertEquals("",decision)
-        compose.onNodeWithText("仅批准本次").performClick()
+        compose.onNodeWithText("允许").performClick()
         assertEquals("decisiontrue",decision)
+    }
+    @Test fun productionApprovalShowsSummaryAndBindsSingleTap() {
+        val decisions=mutableListOf<String>()
+        compose.setContent { MaterialTheme {
+            DshRunControls(buildJsonObject {
+                put("state","approval"); put("approval_id","current"); put("progress","生产脚本审批")
+                put("reply","目标：修复收发失败\n影响：可能短暂中断\n以下为完整 Bash 程序\necho hidden")
+            },false,{act,ok,id -> decisions.add("$act-$ok-$id")})
+        } }
+        compose.onNodeWithText("北京 · 修复收发失败").assertIsDisplayed()
+        compose.onNodeWithText("管理员权限 · 可能短暂中断").assertIsDisplayed()
+        compose.onNodeWithText("echo hidden",substring=true).assertDoesNotExist()
+        assertEquals(0,decisions.size)
+        compose.onNodeWithText("允许").assertIsDisplayed().performClick()
+        assertEquals(listOf("decision-true-current"),decisions)
     }
 }

@@ -25,7 +25,7 @@ import java.time.Instant
 private const val DESKTOP_PREFIX="app.mydesk.android.desktop."
 private const val REFRESH_ACTION="app.mydesk.android.REFRESH_WIDGET"
 private const val REFRESH_WORK="mydesk-home-widget"
-private val destinations=setOf("home","pending","mail","notice","ip","voice","steps","new_reminder","agent","reminders")
+private val destinations=setOf("home","pending","mail","notice","ip","voice","steps","new_reminder","agent","reminders","delta")
 
 /** Launcher intents can only select a page. They never carry a command, recipient, or payload. */
 internal fun desktopAction(intent:Intent):String? {
@@ -35,16 +35,16 @@ internal fun desktopAction(intent:Intent):String? {
 }
 
 internal data class WidgetSummary(
-    val skin:String, val theme:String, val authenticated:Boolean,
+    val theme:String, val authenticated:Boolean,
     val quote:String, val credit:String="", val pending:String="—",
     val mail:String="—", val notices:String="—"
 )
 
 internal fun widgetSummary(state:HomeState,now:Instant):WidgetSummary {
     if(!state.ready || !state.authenticated) {
-        return WidgetSummary(state.skin,state.theme,false,"请登录 MyDesk")
+        return WidgetSummary(state.theme,false,"请登录 MyDesk")
     }
-    val snapshot=state.snapshot ?: return WidgetSummary(state.skin,state.theme,true,"等待工作台同步")
+    val snapshot=state.snapshot ?: return WidgetSummary(state.theme,true,"等待工作台同步")
     val quote=state.previewVerse ?: snapshot.obj("daily_quote")
     val due=state.reminders.filter {reminder->
         reminder.status in setOf("pending","snoozed") &&
@@ -66,7 +66,7 @@ internal fun widgetSummary(state:HomeState,now:Instant):WidgetSummary {
         else count.toString()
     }
     return WidgetSummary(
-        state.skin,state.theme,true,
+        state.theme,true,
         quote.text("text","").ifBlank {"把今天的事情，安静地安排好。"},
         listOf(quote.text("author",""),quote.text("source","")).filter(String::isNotBlank)
             .distinct().joinToString(" · "),
@@ -79,7 +79,7 @@ internal data class WidgetIp(val text:String,val time:Instant)
 internal fun widgetViews(context:Context,model:WidgetSummary,network:WidgetIp?):RemoteViews {
     val dark=model.theme=="dark" || (model.theme=="system" &&
         context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK==Configuration.UI_MODE_NIGHT_YES)
-    val colors=deskColors(dark,model.skin)
+    val colors=deskColors(dark)
     val accent=colors.primary.toArgb()
     val muted=colors.onSurfaceVariant.toArgb()
     val current=network.takeIf {model.authenticated}
@@ -97,13 +97,13 @@ internal fun widgetViews(context:Context,model:WidgetSummary,network:WidgetIp?):
         views.setOnClickPendingIntent(id,PendingIntent.getActivity(context,id,intent,flags))
     }
     views.setInt(R.id.widget_backdrop,"setColorFilter",colors.surface.toArgb())
-    views.setInt(R.id.widget_backdrop,"setImageAlpha",if(model.skin=="glass") 232 else 255)
+    views.setInt(R.id.widget_backdrop,"setImageAlpha",255)
     views.setInt(R.id.widget_world,"setColorFilter",accent)
     views.setInt(R.id.widget_refresh,"setColorFilter",accent)
     views.setInt(R.id.widget_separator,"setBackgroundColor",colors.outlineVariant.toArgb())
     label(R.id.widget_quote,model.quote.take(200),colors.onSurface.toArgb())
     label(R.id.widget_author,model.credit.take(150),muted)
-    label(R.id.widget_pending,model.pending,if(model.skin=="ink") colors.tertiary.toArgb() else accent)
+    label(R.id.widget_pending,model.pending,accent)
     label(R.id.widget_mail,model.mail,accent)
     label(R.id.widget_unread,model.notices,accent)
     views.setTextColor(R.id.widget_pending_label,muted)
@@ -148,6 +148,11 @@ class DeskWidget:AppWidgetProvider() {
             .getAppWidgetIds(ComponentName(context,DeskWidget::class.java))
 
         fun observe(graph:AppGraph) {
+            graph.scope.launch {
+                graph.state.filter { it.ready }.map {
+                    Triple(it.authenticated,it.theme,it.snapshot?.obj("feeds")?.obj("delta"))
+                }.distinctUntilChanged().collect { DeltaWidget.render(graph) }
+            }
             // Also runs when Android sends MY_PACKAGE_REPLACED to RescheduleReceiver.
             graph.scope.launch { installVoiceShortcut(graph.context) }
             graph.scope.launch {

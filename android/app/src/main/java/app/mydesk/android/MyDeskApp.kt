@@ -18,7 +18,7 @@ data class HomeState(val snapshot: JsonObject?=null,val reminders: List<Reminder
     val server: String="",val theme: String="system",val authenticated: Boolean=false,val connected: Boolean=false,
     val ready: Boolean=false,val message: String="",val pushStatus: JsonObject?=null,val deviceName: String="",val syncing: Boolean=false,val realtimeConnected: Boolean=false,
     val realtimeStatus: RealtimeStatus=RealtimeStatus.CONNECTING,val notice: String="",
-    val skin: String="paper",val seenMessages: Set<String> = emptySet(),
+    val seenMessages: Set<String> = emptySet(),
     val operations: Set<String> = emptySet(),val previewVerse:JsonObject?=null) {
     val busy: Boolean get() = operations.any { !it.startsWith("ack:") && !it.startsWith("background:") }
     fun acknowledging(token: String) = "ack:$token" in operations
@@ -95,7 +95,7 @@ class AppGraph(val context: Context,val prefs: AppPrefs=AppPrefs(context)) {
                 if(changed) updates.reset()
                 if (changed || client == null) client=value.server.takeIf { it.isNotEmpty() }?.let { MyDeskApi(it,SecureVault(context,it),http) }
                 val seen=readStore.getStringSet("read",emptySet()).orEmpty().toSet()
-                mutable.update { it.copy(server=value.server,theme=value.theme,skin=value.skin,seenMessages=seen,
+                mutable.update { it.copy(server=value.server,theme=value.theme,seenMessages=seen,
                     deviceName=value.deviceName,ready=true,authenticated=client?.vault?.cookie?.isNotEmpty() == true) }
                 if (!ready.isCompleted) ready.complete(Unit)
                 realtime.refresh()
