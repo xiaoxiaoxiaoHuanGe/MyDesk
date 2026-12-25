@@ -152,7 +152,7 @@ def stats(engine):
     return list(rows.values())
 
 def environment():
-    return [dict(name='北京',value='Linux · 原生 DSH · 非 root'),
+    return [dict(name='北京',value='Linux · 原生 Codex · 非 root'),
             dict(name='洛杉矶',value='签名节点 · 诊断及失败服务恢复'),
             dict(name='Android 源码',value='未接入编译节点'),
             dict(name='Android SDK',value='开发机本地配置'),

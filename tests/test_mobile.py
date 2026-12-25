@@ -95,6 +95,28 @@ class MobileTests(unittest.IsolatedAsyncioTestCase):
         changed={**payload,'minutes':60}
         self.assertEqual((await self.client.post('/api/mobile/reminder-action',headers=self.headers,json=changed)).status,409)
 
+    async def test_edit_emits_revised_snapshot_and_invalidates_old_completion(self):
+        await self.register()
+        reminder=await self.reminder()
+        ws=await self.client.ws_connect('/api/ws')
+        try:
+            base=(await ws.receive_json(timeout=5))['state']
+            now=datetime.now(timezone.utc)
+            later=now+timedelta(hours=3)
+            action=dict(device_id='a'*32,operation_id='f'*32,id=reminder['id'],revision=reminder['revision'],
+                        action='edit',occurred_at=now.isoformat(),patch={'time':later.isoformat(),'title':'改时验收','nag_minutes':5})
+            saved=await self.client.post('/api/mobile/reminder-action',headers=self.headers,json=action)
+            self.assertEqual(saved.status,200)
+            result=await saved.json()
+            updated=(await ws.receive_json(timeout=5))['state']
+            self.assertGreater(updated['reminder_version'],base['reminder_version'])
+            self.assertEqual(updated['reminder_version'],result['reminder_version'])
+            self.assertEqual(updated['reminders'][0]['revision'],result['revision'])
+            self.assertEqual(datetime.fromisoformat(updated['reminders'][0]['remind_at']),later)
+            stale=dict(action,action='complete',operation_id='c'*32)
+            self.assertEqual((await self.client.post('/api/mobile/reminder-action',headers=self.headers,json=stale)).status,409)
+        finally:await ws.close()
+
     async def test_old_revision_cannot_override_a_newer_server_action(self):
         await self.register()
         reminder=await self.reminder()

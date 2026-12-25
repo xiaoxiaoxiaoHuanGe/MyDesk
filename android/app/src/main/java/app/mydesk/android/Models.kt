@@ -14,12 +14,41 @@ data class Reminder(val id: String, val title: String, @SerialName("remind_at") 
 
 @Serializable
 data class PendingAction(val operationId: String, val reminderId: String, val revision: String,
-                         val action: String, val minutes: Int, val occurredAt: String)
+                         val action: String, val minutes: Int, val occurredAt: String,val patch:JsonObject?=null)
 
 object ReminderPolicy {
     fun project(reminder: Reminder, action: PendingAction): Reminder {
         if (reminder.id != action.reminderId || reminder.revision != action.revision) return reminder
         return when (action.action) {
+            "edit" -> {
+                val patch=requireNotNull(action.patch)
+                val now=Instant.parse(action.occurredAt)
+                val time=patch["time"]?.let {Instant.parse(it.jsonPrimitive.content)}
+                require(time==null || time>now) {"请选择未来时间"}
+                val rule=if("repeat" in patch) (patch["repeat"] as? JsonObject)?.let {
+                    deskJson.decodeFromJsonElement(ReminderRepeat.serializer(),it).copy(seed=action.operationId.replace("-",""))
+                } else reminder.repeat
+                val at=when {
+                    "repeat" in patch && rule!=null -> rule.next(time?.minusNanos(1) ?: now)
+                    else -> time ?: Instant.parse(reminder.remindAt)
+                }
+                val anchor=when {
+                    rule==null -> null
+                    "repeat" in patch -> at.toString()
+                    time==null -> reminder.scheduledAt
+                    else -> maxOf(at,Instant.parse(reminder.scheduledAt ?: reminder.remindAt)).toString()
+                }
+                val updated=when {
+                    reminder.status=="paused" && rule!=null -> "paused"
+                    "repeat" in patch -> "pending"
+                    time==null -> reminder.status
+                    rule!=null -> "snoozed"
+                    else -> "pending"
+                }
+                reminder.copy(title=patch.text("title",reminder.title),remindAt=at.toString(),
+                    nagMinutes=patch["nag_minutes"]?.jsonPrimitive?.int ?: reminder.nagMinutes,
+                    scheduledAt=anchor,repeat=rule,status=updated,revision="local:${action.operationId}")
+            }
             "snooze" -> reminder.copy(remindAt=Instant.parse(action.occurredAt).plusSeconds(action.minutes * 60L).toString(), status="snoozed", revision="local:${action.operationId}")
             "complete" -> if(reminder.repeat!=null) followingOccurrence(reminder,Instant.parse(action.occurredAt)).copy(revision="local:${action.operationId}") else reminder.copy(status="completed", revision="local:${action.operationId}")
             "pause" -> reminder.copy(status="paused",revision="local:${action.operationId}")

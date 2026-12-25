@@ -20,8 +20,8 @@ services:
       PYTHONDONTWRITEBYTECODE: "1"
     volumes:
       - ./state:/agent
-      - ./dsh-230/bridge:/dsh:ro
-      - ./dsh-230/compute:/compute:ro
+      - ./codex-link:/codex
+      - ./compute/compute:/compute:ro
       - ./openai-route/routes.json:/routes.json:ro
       - ./maintenance-report:/maintenance:ro
       - /opt/myagent-ops/run:/operations:ro

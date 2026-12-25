@@ -1,0 +1,10 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+    android:orientation="horizontal" android:gravity="center_vertical">
+    <TextView android:id="@+id/rw_time" android:layout_width="wrap_content" android:layout_height="match_parent"
+        android:paddingEnd="7dp" android:gravity="center_vertical" android:textSize="13sp" android:textStyle="bold" android:maxLines="2"/>
+    <TextView android:id="@+id/rw_text" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent"
+        android:gravity="center_vertical" android:singleLine="true" android:ellipsize="end" android:textSize="14sp"/>
+    <TextView android:id="@+id/rw_done" android:layout_width="34dp" android:layout_height="match_parent"
+        android:gravity="center" android:text="○" android:textSize="22sp"/>
+</LinearLayout>

@@ -1,5 +1,11 @@
 # Android 客户端开发
 
+## 4.5 提醒与桌面组件
+
+编辑沿用 Room 离线操作队列。保存时先更新本地数据并重排系统闹钟，联网后按操作 ID 提交。旧通知的完成动作携带旧版本号，无法操作新提醒。桌面组件从同一份本地数据读取，接收新快照、编辑、完成或切换账号后更新。
+
+相关测试见 `ReminderEditTest`、`ReminderEditorTest`、`ReminderCardLayoutTest` 和 `DeskRepositoryTest`。实机验证请创建单独的测试提醒，记录旧时间与新时间，返回桌面后分别核对通知。不要用已有日程做破坏性测试。
+
 Kotlin / Jetpack Compose 原生 APP。Android 8.0+，compileSdk / targetSdk 36，JDK 17+，Android SDK 36 与 Build Tools 36.0.0，Gradle Wrapper 8.13。
 
 ## 本机 IP

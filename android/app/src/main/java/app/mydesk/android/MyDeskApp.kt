@@ -171,6 +171,12 @@ class AppGraph(val context: Context,val prefs: AppPrefs=AppPrefs(context)) {
         mutable.update { it.copy(notice="已保存") }
         runCatching { sync() }
     }
+    suspend fun editReminder(item:Reminder,patch:JsonObject) {
+        repo.act(item.id,item.revision,"edit",patch=patch)
+        requestSync()
+        mutable.update { it.copy(notice=if(it.connected)"已修改" else "已在本机修改，联网后同步") }
+        scope.launch {runCatching {sync()}}
+    }
     fun dismissNotice(value: String) {mutable.update {if(it.notice==value) it.copy(notice="") else it}}
     fun dismissMessage(value: String) {
         mutable.update { if (it.authenticated && it.message==value) it.copy(message="") else it }

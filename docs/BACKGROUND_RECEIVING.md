@@ -32,3 +32,7 @@ Android Doze 与厂商省电策略仍可能限制网络，常驻服务不能保�
 - https://developer.android.com/develop/background-work/services/fgs/timeout
 - https://developer.android.com/training/monitoring-device-state/doze-standby
 - https://developer.android.com/develop/background-work/background-tasks/persistent/getting-started/define-work
+
+## 提醒组件的更新条件
+
+已同步的提醒由 Android 本地闹钟调度。本机操作直接更新组件。其他设备或 MyAgent 改期后，需要本机收到新快照才能取消原时间。建议在设置中打开后台实时接收，并允许通知和精确闹钟。离线、系统强行停止应用或限制后台活动时，跨设备更新可能延迟。

@@ -86,6 +86,8 @@ class Desk:
                 CREATE TABLE IF NOT EXISTS reminder_recurrence (
                     reminder_id TEXT PRIMARY KEY, rule TEXT NOT NULL, scheduled_at TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS reminder_nag (reminder_id TEXT PRIMARY KEY, minutes INTEGER NOT NULL);
+                CREATE TABLE IF NOT EXISTS reminder_clock (id INTEGER PRIMARY KEY, version INTEGER NOT NULL);
+                INSERT OR IGNORE INTO reminder_clock VALUES(1,0);
                 CREATE TABLE IF NOT EXISTS task_events (
                     id INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT UNIQUE,
                     task_id TEXT, task_name TEXT, status TEXT, message TEXT,
@@ -96,6 +98,10 @@ class Desk:
                     id TEXT PRIMARY KEY, steps INTEGER, status TEXT, created_at TEXT,
                     run_id INTEGER, url TEXT, message TEXT);
             ''')
+            for table in ('reminders','reminder_recurrence','reminder_nag'):
+                for op in ('INSERT','UPDATE','DELETE'):
+                    db.execute(f'''CREATE TRIGGER IF NOT EXISTS clock_{table}_{op} AFTER {op} ON {table}
+                        BEGIN UPDATE reminder_clock SET version=version+1 WHERE id=1; END''')
             # Import only pre-release development databases; production retains its original eight columns.
             columns = {r[1] for r in db.execute('PRAGMA table_info(reminders)')}
             if {'repeat', 'scheduled_at'} <= columns:
@@ -220,6 +226,51 @@ class Desk:
         else:raise ValueError('不支持的提醒操作')
         return reminder_dict(db.execute(REMINDERS+' WHERE r.id=?', (reminder_id,)).fetchone())
 
+    def edit_reminder(self,ident,revision,patch,now):
+        with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            return self._edit_reminder(db,ident,revision,patch,now)
+
+    def _edit_reminder(self,db,ident,revision,patch,now):
+        if not isinstance(patch,dict) or not patch or set(patch)-{'title','time','nag_minutes','repeat'}:
+            raise ValueError('请提供有效的提醒修改')
+        self._roll_repeats(db,now)
+        row=db.execute(REMINDERS+" WHERE r.id=? AND revision=? AND status IN ('pending','snoozed','paused')",
+                       (ident,revision)).fetchone()
+        if not row:raise ValueError('提醒已变化，请刷新后重试')
+        item=reminder_dict(row)
+        title=text_field(patch.get('title',item['title']),'提醒内容',200)
+        nag=patch.get('nag_minutes',item['nag_minutes'])
+        if type(nag)!=int or not 0<=nag<=1440:raise ValueError('持续提醒间隔无效')
+        repeat=item['repeat']
+        when=instant(item['remind_at'])
+        anchor=instant(item['scheduled_at'] or item['remind_at'])
+        status=item['status']
+        if 'time' in patch:
+            when=instant(patch['time'])
+            if when<=instant(now):raise ValueError('提醒时间必须在未来')
+            if status!='paused':status='snoozed' if repeat else 'pending'
+            anchor=max(anchor,when)
+        if 'repeat' in patch:
+            repeat=repeat_rule(patch['repeat'])
+            if repeat:
+                after=instant(now)
+                if 'time' in patch:after=max(after,when-timedelta(microseconds=1))
+                anchor=when=next_time(repeat,after)
+                status='paused' if status=='paused' else 'pending'
+            else:
+                if status=='paused' and when<=instant(now):raise ValueError('请指定未来的提醒时间')
+                status='pending'
+        if repeat:
+            db.execute('INSERT OR REPLACE INTO reminder_recurrence VALUES (?,?,?)',
+                       (ident,json.dumps(repeat),stamp(anchor)))
+        else:db.execute('DELETE FROM reminder_recurrence WHERE reminder_id=?',(ident,))
+        if nag:db.execute('INSERT OR REPLACE INTO reminder_nag VALUES (?,?)',(ident,nag))
+        else:db.execute('DELETE FROM reminder_nag WHERE reminder_id=?',(ident,))
+        db.execute('UPDATE reminders SET title=?,remind_at=?,revision=?,status=?,notified_at=NULL WHERE id=?',
+                   (title,stamp(when),uuid4().hex,status,ident))
+        return reminder_dict(db.execute(REMINDERS+' WHERE r.id=?',(ident,)).fetchone())
+
     def update_reminder_repeat(self, reminder_id, revision, repeat, now):
         value = repeat_rule(repeat)
         if value is None:
@@ -325,7 +376,9 @@ class Desk:
     def snapshot(self, now, expected_tasks=None, stale_seconds=180):
         now = instant(now)
         with self.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
             self._roll_repeats(db, now)
+            reminder_version=db.execute('SELECT version FROM reminder_clock WHERE id=1').fetchone()[0]
             reminders = [reminder_dict(r) for r in db.execute(REMINDERS+" WHERE status IN ('pending','snoozed','paused') ORDER BY remind_at")]
             tasks = [dict(r) for r in db.execute('SELECT e.* FROM task_events e WHERE e.id=(SELECT t.id FROM task_events t WHERE t.task_id=e.task_id ORDER BY timestamp DESC,id DESC LIMIT 1) ORDER BY task_id')]
             feeds = {r['name']: {'data': json.loads(r['data']), 'updated_at': r['updated_at'],
@@ -372,5 +425,5 @@ class Desk:
             elif name == 'mail':
                 for account in data.get('accounts',[]):
                     if account.get('error'):attention.append(dict(kind='integration',id='mail.'+account['id'],title=account['name'],message=account['error']))
-        return dict(reminders=reminders, tasks=tasks, feeds=feeds, wxstep=dict(job) if job else None,
+        return dict(reminders=reminders,reminder_version=reminder_version, tasks=tasks, feeds=feeds, wxstep=dict(job) if job else None,
                     attention=attention, updated_at=stamp(now))

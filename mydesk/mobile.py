@@ -99,9 +99,10 @@ class Mobile:
         revision=text_field(data.get('revision'),'提醒版本',80)
         action=data.get('action');minutes=data.get('minutes',10)
         occurred=instant(data.get('occurred_at'))
-        if action not in ('complete','cancel','snooze','pause','resume','stop_nag') or type(minutes) is not int or minutes not in (10,30,60):
+        if action not in ('complete','cancel','snooze','pause','resume','stop_nag','edit') or type(minutes) is not int or minutes not in (10,30,60):
             raise ValueError('提醒操作无效')
         normalized={'id':reminder,'revision':revision,'action':action,'minutes':minutes,'occurred_at':stamp(occurred)}
+        if action=='edit':normalized['patch']=data.get('patch')
         fingerprint=hashlib.sha256(json.dumps(normalized,sort_keys=True).encode()).hexdigest()
         with self.desk.connect() as db:
             db.execute('BEGIN IMMEDIATE')
@@ -114,8 +115,12 @@ class Mobile:
             if occurred>now+timedelta(minutes=5) or occurred<now-timedelta(days=7):
                 raise ValueError('离线操作时间无效或已超过七天')
             try:
-                result=self.desk._reminder_action(db,reminder,action,occurred,minutes,revision)
-            except ValueError as exc:raise MobileConflict(str(exc)) from None
+                if action=='edit':
+                    result=self.desk._edit_reminder(db,reminder,revision,data.get('patch'),occurred)
+                else:
+                    result=self.desk._reminder_action(db,reminder,action,occurred,minutes,revision)
+                result['reminder_version']=db.execute('SELECT version FROM reminder_clock WHERE id=1').fetchone()[0]
+            except (ValueError,TypeError,OverflowError) as exc:raise MobileConflict(str(exc)) from None
             db.execute('INSERT INTO mobile_operations VALUES (?,?,?,?,?)',(device,operation,fingerprint,json.dumps(result),stamp(now)))
             db.execute('DELETE FROM mobile_operations WHERE created_at<?',(stamp(now-timedelta(days=30)),))
         return result

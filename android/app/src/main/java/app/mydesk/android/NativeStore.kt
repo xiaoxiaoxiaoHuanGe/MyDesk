@@ -29,6 +29,12 @@ class NativeStore(context: Context, memory: Boolean = false) {
     }
     suspend fun accept(snapshot: String) = db.withTransaction {
         val data=deskJson.parseToJsonElement(snapshot).jsonObject
+        val version=data.text("reminder_version","").toLongOrNull()
+        if(version!=null) {
+            val last=dao.delivery("reminder-clock")?.revision?.toLongOrNull() ?: -1
+            if(version<last)return@withTransaction
+            dao.delivery(DeliveryRow("reminder-clock",version.toString()))
+        }
         val reminders=deskJson.decodeFromJsonElement<List<Reminder>>(data["reminders"] ?: JsonArray(emptyList()))
         val inbox=data.obj("inbox")
         val oldArchived=dao.loadSnapshot()?.let {archivedNotices(deskJson.parseToJsonElement(it.json).jsonObject.obj("inbox"))}.orEmpty()
@@ -47,21 +53,30 @@ class NativeStore(context: Context, memory: Boolean = false) {
         dao.reminders(reminders.map { ReminderRow(it.id,deskJson.encodeToString(it)) })
     }
     suspend fun visible(): List<Reminder> = ReminderPolicy.visible(dao.reminders().map { deskJson.decodeFromString(it.json) }, pending())
-    suspend fun enqueue(id: String, revision: String, action: String, minutes: Int = 10): PendingAction = db.withTransaction {
-        require(action in setOf("complete","cancel","snooze","pause","resume","stop_nag") && minutes in setOf(10,30,60))
+    suspend fun enqueue(id: String, revision: String, action: String, minutes: Int = 10,patch:JsonObject?=null): PendingAction = db.withTransaction {
+        require(action in setOf("complete","cancel","snooze","pause","resume","stop_nag","edit") && minutes in setOf(10,30,60))
         val reminder=visible().firstOrNull { it.id == id && it.revision == revision }
         require(reminder != null) { "提醒已更新或处理，请查看当前状态" }
         // Persist a locally projected occurrence before queuing an action against its new revision.
         dao.reminders(listOf(ReminderRow(reminder.id,deskJson.encodeToString(reminder))))
-        val value=PendingAction(UUID.randomUUID().toString(),id,revision,action,minutes,Instant.now().toString())
+        val value=PendingAction(UUID.randomUUID().toString(),id,revision,action,minutes,Instant.now().toString(),patch)
+        if(action=="edit")ReminderPolicy.project(reminder,value)
         dao.action(ActionRow(operationId=value.operationId,json=deskJson.encodeToString(value)))
         value
     }
     suspend fun pending(): List<PendingAction> = dao.actions().map { deskJson.decodeFromString(it.json) }
-    suspend fun receipt(operationId: String, result: Reminder) = db.withTransaction {
+    suspend fun receipt(operationId: String, result: Reminder,version:Long?=null) = db.withTransaction {
         val remaining=ReminderPolicy.acknowledge(pending(),operationId,result.revision)
         dao.deleteAction(operationId)
         remaining.forEach { dao.updateAction(it.operationId,deskJson.encodeToString(it)) }
+        if(version!=null) {
+            val last=dao.delivery("reminder-clock")?.revision?.toLongOrNull() ?: -1
+            if(version<last)return@withTransaction
+            dao.delivery(DeliveryRow("reminder-clock",version.toString()))
+        }
+        val shown=dao.delivery(result.id)?.revision
+        if(shown?.substringBefore('#')=="local:$operationId")
+            dao.delivery(DeliveryRow(result.id,shown.replaceFirst("local:$operationId",result.revision)))
         dao.reminders(listOf(ReminderRow(result.id,deskJson.encodeToString(result))))
     }
     suspend fun conflict(id: String) = db.withTransaction {

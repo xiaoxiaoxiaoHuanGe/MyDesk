@@ -1,0 +1,17 @@
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent">
+    <ImageView android:id="@+id/rw_background" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:importantForAccessibility="no" android:scaleType="fitXY" android:src="@drawable/widget_background"/>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:paddingHorizontal="9dp"
+        android:paddingVertical="5dp" android:orientation="vertical">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="30dp" android:gravity="center_vertical">
+            <TextView android:id="@+id/rw_title" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent"
+                android:gravity="center_vertical" android:textSize="14sp" android:textStyle="bold" android:text="我的提醒"
+                android:textColor="#654A32" android:singleLine="true" android:ellipsize="end"/>
+            <TextView android:id="@+id/rw_add" android:layout_width="32dp" android:layout_height="match_parent"
+                android:gravity="center" android:text="+" android:textSize="23sp" android:contentDescription="新建提醒"/>
+        </LinearLayout>
+        <LinearLayout android:id="@+id/rw_rows" android:layout_width="match_parent" android:layout_height="0dp"
+            android:layout_weight="1" android:orientation="vertical"/>
+    </LinearLayout>
+</FrameLayout>

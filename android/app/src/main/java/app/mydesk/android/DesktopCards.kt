@@ -16,7 +16,7 @@ import java.time.format.DateTimeFormatter
 internal data class CardRow(val label:String,val title:String,val route:String)
 internal data class DesktopCards(val signedIn:Boolean,val pending:List<CardRow>,val messages:List<CardRow>)
 
-private fun preview(value:String):String {
+internal fun preview(value:String):String {
     if(Regex("验证码|校验码|动态密码|一次性|口令|\\bOTP\\b|verification code|security code",RegexOption.IGNORE_CASE).containsMatchIn(value)) return "验证消息 · 打开查看"
     return value.replace(Regex("(?<!\\d)\\d{4,8}(?!\\d)"),"••••").replace('\n',' ').take(85)
 }

@@ -26,18 +26,23 @@ class ReminderCardLayoutTest {
     @get:Rule val compose=createComposeRule()
     private val reminder=Reminder("one","吃饭","2030-10-28T11:21:00Z","pending","1")
 
-    @Test fun compactCardPlacesMetadataAboveTitleAndKeepsSeparateAccessibleActions() {
-        var opened=0;var completed=0
+    @Test fun compactCardHasSeparateTimeDetailsEditAndCompletionActions() {
+        var opened=0;var completed=0;var edit:Boolean?=null
         compose.setContent {
             MaterialTheme(colorScheme=deskColors(false),shapes=deskShapes,typography=deskTypography) {
                 Column(Modifier.width(324.dp)) {
-                    ReminderCard(reminder,"Asia/Shanghai",false,detail={opened++}) {action,_->if(action=="complete") completed++}
+                    ReminderCard(reminder,"Asia/Shanghai",false,detail={opened++},edit={edit=it}) {action,_->if(action=="complete") completed++}
                 }
             }
         }
         val title=compose.onNodeWithText("吃饭").fetchSemanticsNode().boundsInRoot
-        val badge=compose.onNodeWithText("待提醒").fetchSemanticsNode().boundsInRoot
-        assertTrue("Metadata belongs above the title",badge.bottom<=title.top)
+        compose.onNodeWithText("待提醒").assertDoesNotExist()
+        val time=compose.onNodeWithText("19:21")
+        assertTrue(time.fetchSemanticsNode().boundsInRoot.right<=title.left)
+        time.performClick()
+        assertEquals(false,edit)
+        compose.onNodeWithText("吃饭").performTouchInput { longClick() }
+        assertEquals(true,edit)
         compose.onNodeWithContentDescription("查看提醒详情").performClick()
         assertEquals(1,opened);assertEquals(0,completed)
         compose.onNodeWithContentDescription("完成提醒").assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp).performClick()
@@ -58,6 +63,6 @@ class ReminderCardLayoutTest {
         compose.onNodeWithContentDescription("查看提醒详情").assertIsDisplayed().assertIsEnabled()
         compose.onNodeWithContentDescription("完成提醒").assertIsDisplayed().assertIsNotEnabled()
         compose.onNodeWithText("一条需要完整查看的很长的提醒事项标题").assertExists()
-        compose.onNodeWithText("10-28 19:21").assertExists()
+        compose.onNodeWithText("19:21").assertExists()
     }
 }

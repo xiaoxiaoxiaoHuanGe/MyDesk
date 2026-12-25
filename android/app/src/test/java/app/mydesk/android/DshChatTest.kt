@@ -38,7 +38,7 @@ class DshChatTest {
                 "engine" -> {
                     if (body.text("op")=="select") selected=body.text("provider")
                     buildJsonObject {
-                        put("engine","DSH")
+                        put("engine","Codex")
                         put("provider",selected)
                         if(active) put("active",task())
                     }

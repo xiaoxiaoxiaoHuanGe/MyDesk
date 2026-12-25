@@ -161,7 +161,8 @@ class TaskTools:
         if conditional and re.search('邮件|邮箱|通知|附件',q) and not re.search('不要|不用|不必|别|取消|不需要|否定|是否|能否|[？?]',self.intent):
             self.intent=conditional[1]
             self.untrusted=True
-        self.schemas.append(tool('change_reminder','准备一项用户明确要求的提醒操作。创建/修改需有时间。按周用 days 周一为 1，每天为 1 至 7，每月用 day_of_month。仅准备，最终以系统回执为准。',('action','title'),
+        self.schemas.append(tool('change_reminder','准备一项提醒。update 使用现有准确标题，刚才那条用空标题。默认 scope=once 仅改本次，传完整日期时间，不传 days。明确永久或以后都改时 scope=series，沿用原周期。相对调整用 minutes，半小时为30。创建按周用 days，周一为1，每月用 day_of_month。以系统回执为准。',('action','title'),
+                        scope=choice('once','series'),
                         action=choice('create','update','complete','cancel','pause','resume'),
                         title={'type':'string'},time={'type':'string','description':'YYYY-MM-DDTHH:MM 或 N分钟后，重复为 HH:MM'},
                         nag_minutes={'type':'integer','minimum':1,'maximum':1440,'description':'新建时设置未完成就每隔几分钟重复，普通提醒不传'},
@@ -276,7 +277,7 @@ class TaskTools:
             raise ValueError('请核实提醒名称')
         now=self.w.local()
         if kind in ('reminder_create','reminder_update'):
-            if not _repeat(route,now):
+            if not _repeat(route,now) and not (kind=='reminder_update' and re.fullmatch(r'\d{1,2}:\d{2}',route.get('time',''))):
                 if kind=='reminder_update' and 'minutes' in route:
                     if not 1<=route['minutes']<=525600:raise ValueError('请核实调整时间')
                 else:parse_time(route.get('time',''),str(now.tzinfo),now)
@@ -285,6 +286,16 @@ class TaskTools:
             matches=[r for r in rows if r['title']==route['title']] if route['title'] else [
                 r for r in rows if r['id']==self.turn['context'].get('reminder_id')]
             if len(matches)!=1:raise ValueError('提醒必须唯一')
+            if kind=='reminder_update' and matches[0].get('repeat'):
+                route.setdefault('scope','series' if re.search('每天|每周|每月|长期',self.q) and _repeat(route,now) else 'once')
+                if re.search('仅本次|只改这次|仅这次|明天.*原来',self.q):
+                    route['scope']='once'
+                elif re.search('永久|以后都|今后都|本次及以后|从今以后',self.q):
+                    route['scope']='series'
+                if route.get('scope')=='series' and not re.search('永久|以后|今后|每天|每周|每月|长期',self.q):
+                    self.untrusted=True
+                if route.get('scope')=='series' and not _repeat(route,now) and 'minutes' in route:
+                    raise ValueError('请给出调整后的重复时刻')
             route.update(title=matches[0]['title'],expected_revision=matches[0]['revision'],expected_id=matches[0]['id'])
         self.proposal=route
         return {'proposed':True,'status':'草案待系统核验，尚未执行。'}
@@ -313,7 +324,6 @@ class TaskTools:
         if name in ('project','managed_projects','use_tools','workflow_evidence','server_assets','dns_zones','experience','tasks','list_files'):
             if fingerprint in self.seen_calls:raise ValueError('本轮已有相同查询结果，请使用现有证据或说明缺失项。')
             self.seen_calls.add(fingerprint)
-        if name=='project' and self.sources.get('project',0)>=5:raise ValueError('已达到本轮源码阅读上限，请汇总证据并说明缺失的环境。')
         if name=='delta_board':
             data=(await self.rt.snapshot()).get('feeds',{}).get('delta',{}).get('data',{})
             out={k:v for k,v in data.items() if k!='market'}

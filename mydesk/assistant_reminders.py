@@ -61,6 +61,12 @@ async def reminder_command(rt,store,turn,route,local):
         changes=dict(id=row['id'],revision=row['revision'])
         if kind=='update':
             repeat = _repeat(route,local)
+            if row.get('repeat') and route.get('scope')=='once':
+                repeat=None
+            elif row.get('repeat') and route.get('scope')=='series' and not repeat:
+                clock=re.search(r'(?:^|T| )(\d{1,2}):(\d{2})',route.get('time',''))
+                if not clock:raise ValueError('请说明修改后的重复时间')
+                repeat=rule(dict(row['repeat'],hour=int(clock[1]),minute=int(clock[2])))
             if repeat:
                 await asyncio.to_thread(store.reserve,turn)
                 result=await rt.command('reminder/repeat',dict(changes,repeat=repeat),local)
@@ -71,15 +77,14 @@ async def reminder_command(rt,store,turn,route,local):
                     when=instant(row['remind_at'])-duration if '提前' in turn['text'] else max(
                         instant(row['remind_at']),instant(local))+duration
                 else:
-                    when=parse_time(text_field(route.get('time'),'提醒时间',60),zone,local)
+                    value=text_field(route.get('time'),'提醒时间',60)
+                    if re.fullmatch(r'\d{1,2}:\d{2}',value):
+                        value=instant(row['remind_at']).astimezone(local.tzinfo).strftime('%Y-%m-%dT')+value.zfill(5)
+                    when=parse_time(value,zone,local)
                 if when<=local:
                     raise ValueError('调整后的提醒时间必须在未来')
                 await asyncio.to_thread(store.reserve,turn)
-                if hasattr(rt,'reschedule'):
-                    result=await rt.reschedule(row,when,local)
-                else:
-                    result=await asyncio.to_thread(_reschedule,rt.desk,row,when,local)
-                await rt.publish()
+                result=await rt.command('reminder/edit',dict(changes,patch=dict(time=stamp(when))),local)
         else:
             await asyncio.to_thread(store.reserve,turn)
             result=await rt.command('reminder/action',dict(changes,action=kind),local)
@@ -89,6 +94,8 @@ async def reminder_command(rt,store,turn,route,local):
     verb={'create':'创建','update':'调整','complete':'完成','pause':'暂停','resume':'恢复','cancel':'取消'}[kind]
     reply=f"已{verb}提醒「{result['title']}」。"
     if kind in ('create','update','resume'):
+        if kind=='update' and row.get('repeat'):
+            reply+='已修改本次及以后。' if repeat else '仅调整本次，后续按原计划。'
         when=instant(result['remind_at']).astimezone(local.tzinfo)
         reply+=f'下次提醒时间为 {when:%Y-%m-%d %H:%M}。'
     if result.get('nag_minutes') and kind in ('create','resume','update'):reply+=f" 每 {result['nag_minutes']} 分钟提醒，直到完成。"

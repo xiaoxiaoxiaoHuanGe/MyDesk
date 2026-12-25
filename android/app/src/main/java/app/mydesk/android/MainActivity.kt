@@ -73,7 +73,7 @@ class MainActivity: ComponentActivity() {
         if(desktopAction(intent)!=null || intent.hasExtra("reminder_id") || intent.hasExtra("event_id") || intent.getBooleanExtra("open_workbench",false))
             notificationLaunch=NotificationLaunch(Intent(intent),++launchSequence)
     }
-    private val notifyPermission=registerForActivityResult(ActivityResultContracts.RequestPermission()) { graph.perform("background:permission") { graph.scheduler.apply(graph.store.visible()); if(graph.state.value.authenticated) graph.sync() } }
+    private val notifyPermission=registerForActivityResult(ActivityResultContracts.RequestPermission()) { graph.perform("background:permission") { graph.scheduler.reconcile(); if(graph.state.value.authenticated) graph.sync() } }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState); enableEdgeToEdge()
         if(savedInstanceState == null || !savedInstanceState.getBoolean("notification_handled",true)) readNotification(intent)
@@ -102,7 +102,7 @@ class MainActivity: ComponentActivity() {
     }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); readNotification(intent) }
     override fun onSaveInstanceState(outState: Bundle) {outState.putBoolean("notification_handled",notificationLaunch == null);super.onSaveInstanceState(outState)}
-    override fun onStart() { super.onStart(); localIpModel.enter(); graph.startForeground(); graph.perform("background:schedule") { graph.ready.await(); graph.scheduler.apply(graph.store.visible()) } }
+    override fun onStart() { super.onStart(); localIpModel.enter(); graph.startForeground(); graph.perform("background:schedule") { graph.ready.await(); graph.scheduler.reconcile() } }
     override fun onStop() { if(!isChangingConfigurations) localIpModel.leave(); graph.stopForeground(); super.onStop() }
     private fun openNotifications() { startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,packageName)) }
     private fun openUrl(url: String) { val uri=Uri.parse(url); if (uri.scheme in setOf("https","http")) startActivity(Intent(Intent.ACTION_VIEW,uri)) }
@@ -159,6 +159,14 @@ class MainActivity: ComponentActivity() {
     val refreshIp = { refreshingIp=true; refreshLocalIp() }
     var focusMessage by remember {mutableStateOf("")}
     var focusedReminder by rememberSaveable {mutableStateOf("")}
+    var editing by remember {mutableStateOf<Pair<Reminder,Boolean>?>(null)}
+    var reminderNow by remember {mutableStateOf(Instant.now())}
+    LaunchedEffect(tab) {
+        while(tab==DeskPage.REMINDERS) {
+            reminderNow=Instant.now()
+            delay(60000-System.currentTimeMillis()%60000)
+        }
+    }
     var detailReminderId by rememberSaveable {mutableStateOf<String?>(null)}
     var businessDetail by remember {mutableStateOf<Pair<NotificationSection,JsonObject>?>(null)}
     var attentionDestination by remember {mutableStateOf<JsonObject?>(null)}
@@ -230,6 +238,7 @@ class MainActivity: ComponentActivity() {
         if(state.snapshot==null && (intent.hasExtra("event_reference") || intent.hasExtra("reminder_id"))) return@LaunchedEffect
         closeSecondary()
         newReminder=false
+        editing=null
         assistant=false
         assistantQuestion=""
         assistantSettings=false
@@ -267,7 +276,12 @@ class MainActivity: ComponentActivity() {
             if(shortcut!="steps") listStates[page].scrollToItem(if(shortcut=="mail"||shortcut=="notice") 2 else 0)
         } else {
             when(target.section) {
-                NotificationSection.REMINDERS->{focusedReminder=target.reference;detailReminderId=target.reference}
+                NotificationSection.REMINDERS->{
+                    focusedReminder=target.reference
+                    val row=state.reminders.firstOrNull {it.id==target.reference}
+                    if(row!=null && intent.getBooleanExtra("edit_time",false)) editing=row to false
+                    else detailReminderId=target.reference
+                }
                 NotificationSection.STEPS->openSteps()
                 NotificationSection.SERVERS->snapshot.obj("feeds").obj("servers").obj("data").rows("items")
                     .firstOrNull {it.text("id")==target.reference}?.let {businessDetail=target.section to it}
@@ -293,7 +307,7 @@ class MainActivity: ComponentActivity() {
         }
         if(tab!=destination) return@LaunchedEffect
         val index=when(target.section) {
-            NotificationSection.REMINDERS->state.reminders.indexOfFirst {it.id==target.reference}.let {
+            NotificationSection.REMINDERS->state.reminders.sortedBy {it.status=="paused"}.indexOfFirst {it.id==target.reference}.let {
                 if(it<0) {focusMessage="该提醒已被处理或尚未同步";0} else it+1
             }
             NotificationSection.TASKS,NotificationSection.MAIL,NotificationSection.INBOX->2
@@ -477,9 +491,18 @@ class MainActivity: ComponentActivity() {
                     }
                     when(page) {
                         DeskPage.REMINDERS->{
-                            items(state.reminders,key={"reminder:"+it.id}) {reminder->
-                                ReminderCard(reminder,timezone,state.editingReminder(reminder.id),reminder.id==focusedReminder,detail={detailReminderId=reminder.id}) {
-                                    action,minutes->graph.perform("reminder:"+reminder.id) {graph.action(reminder,action,minutes)}
+                            val groups=state.reminders.sortedBy {it.status=="paused"}.groupBy {reminderGroup(it,timezone,reminderNow)}
+                            groups.forEach { (day,rows) ->
+                                items(rows,key={"reminder:"+it.id}) {reminder->
+                                    if(reminder.id==rows.first().id) Row(Modifier.fillMaxWidth().padding(start=4.dp,end=4.dp,bottom=9.dp),
+                                        verticalAlignment=Alignment.CenterVertically) {
+                                        Text(day,Modifier.weight(1f).semantics {heading()},style=MaterialTheme.typography.titleMedium)
+                                        Text("${rows.size} 项",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    ReminderCard(reminder,timezone,state.editingReminder(reminder.id),reminder.id==focusedReminder,
+                                        detail={detailReminderId=reminder.id},edit={editing=reminder to it},now=reminderNow) {
+                                        action,minutes->graph.perform("reminder:"+reminder.id) {graph.action(reminder,action,minutes)}
+                                    }
                                 }
                             }
                             if(state.reminders.isEmpty()) item {
@@ -600,8 +623,16 @@ class MainActivity: ComponentActivity() {
         else if(current!=null) TaskDetail(current,timezone,onClose={businessDetail=null},history={businessDetail=null;historyTask=current.text("task_id","");history=true},ask=::askAgent)
         else LaunchedEffect(value) {businessDetail=null;focusMessage="该事项已移除，已更新列表"}
     }
+    editing?.let {(item,full)->
+        key(item.id,item.revision) {
+            ReminderEditor(item,timezone,full,state.editingReminder(item.id),{editing=null}) {patch->
+                graph.perform("reminder:"+item.id){graph.editReminder(item,patch)}
+                editing=null
+            }
+        }
+    }
     detailReminder?.let {reminder->
-        ReminderDetailSheet(reminder,timezone,state.editingReminder(reminder.id),onDismiss={detailReminderId=null},onRepeat={repeat->
+        ReminderDetailSheet(reminder,timezone,state.editingReminder(reminder.id),onDismiss={detailReminderId=null},onEdit={detailReminderId=null;editing=reminder to it},onRepeat={repeat->
             command("reminder/repeat",buildJsonObject {put("id",reminder.id);put("revision",reminder.revision);put("repeat",deskJson.encodeToJsonElement(ReminderRepeat.serializer(),repeat))})
             detailReminderId=null
         }) {current,action,minutes->

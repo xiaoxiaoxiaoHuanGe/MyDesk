@@ -1,0 +1,37 @@
+[Unit]
+Description=MyDesk native Codex app-server
+After=local-fs.target
+[Service]
+User=mydesk-codex
+Group=mydesk-codex
+RootDirectory=/var/lib/mydesk-codex/root
+BindReadOnlyPaths=/usr -/etc/ssl/certs -/etc/alternatives /opt/mydesk-codex:/opt/codex /var/lib/mydesk-codex/work:/work
+BindPaths=/var/lib/mydesk-codex/sessions:/sessions /opt/myagent/codex-link:/bridge /var/lib/mydesk-codex/home:/home/codex
+InaccessiblePaths=-/usr/local -/usr/lib/firmware
+WorkingDirectory=/sessions
+Environment=HOME=/home/codex CODEX_HOME=/home/codex/.codex PYTHONPATH=/opt/codex/deps PATH=/opt/codex/native/bin:/opt/codex/native/codex-path:/usr/bin:/bin LANG=C.UTF-8
+ExecStart=/usr/bin/python3 -B /opt/codex/codex_host.py
+Restart=always
+RestartSec=5
+ProtectSystem=strict
+ReadWritePaths=/sessions /bridge /home/codex /tmp
+TemporaryFileSystem=/tmp:mode=1777,size=256M
+PrivateNetwork=true
+PrivateDevices=yes
+NoNewPrivileges=true
+CapabilityBoundingSet=
+ProtectProc=invisible
+ProcSubset=pid
+ProtectControlGroups=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+RestrictNamespaces=true
+RestrictSUIDSGID=true
+LimitCORE=0
+TasksMax=100
+MemoryMax=900M
+CPUQuota=110%
+UMask=0077
+[Install]
+WantedBy=multi-user.target

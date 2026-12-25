@@ -9,7 +9,7 @@
 <p align="center">
   <a href="https://github.com/xiaoxiaoxiaoHuanGe/MyDesk/releases/latest">下载 APK</a> ·
   <a href="docs/DEPLOY.md">部署指南</a> ·
-  <a href="deploy/myagent/DSH.md">配置 MyAgent</a> ·
+  <a href="#codex">MyAgent 运行环境</a> ·
   <a href="LICENSE">MIT 许可</a>
 </p>
 
@@ -27,7 +27,11 @@
 | MyAgent | 用文字或语音查询状态、安排提醒、排查故障。日常低风险操作可自动处理，重要变更需本人确认。 |
 | 工具 | 管理 GitHub Actions、微信步数和服务接入，查看服务器负载、网站状态和网络延迟。 |
 
-桌面小组件可以显示待办、最近消息和未读数，也可以直接进入 MyAgent 对话。
+## 我的提醒
+
+在提醒列表点时间改期，点标题看详情，长按标题编辑。右侧圆圈可直接完成。重复提醒默认只改本次，选择「本次及以后」可以修改后续时间。
+
+在手机桌面长按空白处，打开小组件列表，搜索 **MyDesk → 我的提醒**。2×2 显示最近三条，4×2 可直接完成，4×4 按日期分组。点时间改期，点右上角加号新建。[提醒同步和离线使用](docs/REMINDERS.md)
 
 外观统一为暖白 Paper。在 **工具 → 左上角调色盘** 选择跟随系统、浅色或深色。
 
@@ -43,11 +47,17 @@
 
 在 **MyAgent → 历史对话** 长按一条对话，再点选其他对话或全选，点击 **归档**。在 **已归档** 中可查看和批量恢复。归档保留原消息。
 
+<a id="codex"></a>
+
 ## MyAgent 运维
 
-MyAgent 可以在工作区编写和测试脚本。北京生产操作需要管理员权限，手机上会说明原因和风险，点 **允许** 或 **拒绝** 即可。相关检查、修复和验证尽量合并处理。每次允许只对本次提交的操作有效。
+在 **MyAgent → 顶部模型名 → 设置 → 运行环境** 查看当前引擎。OpenAI 线路使用宿主机常驻的 [Codex App Server](deploy/myagent/CODEX.md)，通过本机 Unix 套接字接入 MyDesk。模型选择、代理、密钥和费用统计由 MyAgent 管理。手动选择 DeepSeek 模型时使用其聊天接口和业务工具。
 
-洛杉矶节点仍使用已授权的诊断和恢复操作。详见[运行环境与权限边界](deploy/myagent/DSH.md)。
+原对话、归档和附件仍保存在 MyDesk。首次续聊旧对话会加载最近的消息，之后复用 Codex 线程。普通会话有持久工作目录。附件、观察模式和后台分析使用临时线程，不继承普通会话的生产执行权限。
+
+Codex 使用独立非特权账号，在隔离环境中搜索项目副本、编写脚本和跑测试。工作区里的改动不会自动发布。涉及北京生产主机的脚本会在手机上显示目标与风险，点 **允许** 或 **拒绝** 即可。批准仅对该份脚本有效，脚本可获得管理员权限。后续变更仍需重新批准。
+
+远程节点仍使用已授权的诊断和恢复操作。运维执行器和离线计算服务独立运行。旧版客户端可能收到兼容协议标记，实际引擎以新版运行环境和执行记录为准。
 
 每个对话任务最多调用模型 120 次，单个推理阶段最多 64 次。收到生产操作回执后可以进入下一阶段，任务总数继续累计。每日额度由所有任务共享，可在 **MyAgent 管理 → 偏好** 中调整。任一上限先达到，都会限制后续调用。
 
@@ -74,7 +84,7 @@ MyAgent 可以在工作区编写和测试脚本。北京生产操作需要管理
 
 - [服务接入](docs/SERVICES.md) · [DNSPod 与 HTTPS](deploy/myagent/DNSPOD.md)
 - [提醒设置](docs/REMINDERS.md) · [后台接收](docs/BACKGROUND_RECEIVING.md) · [手机通知](docs/NOTIFICATIONS.md)
-- [MyAgent 运行环境](deploy/myagent/DSH.md) · [运维权限](deploy/myagent/OPERATIONS.md) · [应用内更新](docs/APP_UPDATES.md)
+- [MyAgent 运行环境](#codex) · [运维权限](deploy/myagent/OPERATIONS.md) · [应用内更新](docs/APP_UPDATES.md)
 - [Android 构建](android/README.md) · [参与开发](CONTRIBUTING.md) · [安全说明](SECURITY.md)
 
 模型和生图服务使用你配置的 API，可能产生费用。请将密钥、签名文件、数据库和备份保存在仓库之外或已忽略的私有目录中。

@@ -148,6 +148,7 @@ class DeskWidget:AppWidgetProvider() {
             .getAppWidgetIds(ComponentName(context,DeskWidget::class.java))
 
         fun observe(graph:AppGraph) {
+            ReminderWidgets.observe(graph)
             graph.scope.launch {
                 graph.state.filter { it.ready }.map {
                     Triple(it.authenticated,it.theme,it.snapshot?.obj("feeds")?.obj("delta"))

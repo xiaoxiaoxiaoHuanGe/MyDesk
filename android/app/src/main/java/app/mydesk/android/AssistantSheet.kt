@@ -102,7 +102,7 @@ internal fun AssistantSheet(
             }
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                 val enabled=!recording && !model.busy
-                if(model.isDsh && !model.history) EngineTitle(model,enabled,Modifier.weight(1f))
+                if(model.supportsTasks && !model.history) EngineTitle(model,enabled,Modifier.weight(1f))
                 else Text(if(model.history)"历史对话" else "MyAgent",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
                 AgentIcon(R.drawable.agent_edit,"新对话",enabled){model.clear()}
                 if(!model.history) {
@@ -138,7 +138,7 @@ internal fun AssistantSheet(
                     Text(model.error, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.error, maxLines = 4, overflow = TextOverflow.Ellipsis)
                     if (!model.history) {
-                        if (!model.busy && (model.live!=null || !model.isDsh)) {
+                        if (!model.busy && (model.live!=null || !model.supportsTasks)) {
                             TextButton(model::connectEngine,enabled=!recording){Text("重连")}
                         }
                         model.retry?.let { body ->
@@ -163,7 +163,7 @@ internal fun AssistantSheet(
                     }
                 }
                 if(activeTask==null) Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                    if(model.isDsh && !recording) DshAttachments(model,!model.busy)
+                    if(model.supportsTasks && !recording) DshAttachments(model,!model.busy)
                     Box(Modifier.weight(1f)) { AssistantVoiceComposer(model, ip, startVoice && !model.busy, { startVoice = false }) { recording = it } }
                 }
                 if (model.lines.isEmpty() && !recording && height >= 550 && model.attachment==null) {

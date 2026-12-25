@@ -26,7 +26,7 @@ def snapshot(workspace,name):
     if not re.fullmatch('[a-f0-9]{32}',workspace) or not re.fullmatch('[a-zA-Z0-9_][a-zA-Z0-9._-]{0,99}',name):
         raise ValueError('请使用当前工作区根目录下的脚本文件名')
     try:
-        directory=os.open('/var/lib/mydesk-dsh/'+workspace,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+        directory=os.open('/var/lib/mydesk-codex/sessions/'+workspace,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
         try:
             fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=directory)
             try:

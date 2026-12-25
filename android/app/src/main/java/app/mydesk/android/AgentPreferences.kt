@@ -35,7 +35,7 @@ import androidx.compose.ui.text.style.TextOverflow
             Triple("模型统计",R.drawable.agent_bars,"近 30 天"),
             Triple("工具目录",R.drawable.pref_tools,"${groups.size} 组")),
         "系统" to listOf(
-            Triple("运行环境",R.drawable.pref_server,""),
+            Triple("运行环境",R.drawable.pref_server,data.text("runtime_engine",data.text("engine",""))),
             Triple("高级设置",R.drawable.pref_gear,if(data.text("paused")=="true")"已暂停" else "")))
     val colors=MaterialTheme.colorScheme
     Surface(Modifier.fillMaxWidth(),color=colors.surface.copy(alpha=.74f),shape=RoundedCornerShape(14.dp)) {

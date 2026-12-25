@@ -1,3 +1,5 @@
+> 本文只保留旧版部署记录。4.5 起请使用 [Codex 部署指南](CODEX.md)。
+
 # MyAgent 与 DeepSeek Harness
 
 MyDesk 3.3.0 使用认证接口连接常驻的北京宿主机服务。Python SDK 工作进程由 systemd 管理，每个任务调用配套 Linux CLI。MyAgent 网关继续在容器内管理模型凭据、用量、授权和业务工具。原生 DSH 不需要公开 Web 端口。

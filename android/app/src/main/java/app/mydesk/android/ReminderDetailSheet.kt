@@ -1,6 +1,8 @@
 package app.mydesk.android
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -18,7 +20,7 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.text.font.FontWeight
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable internal fun ReminderDetailSheet(reminder: Reminder,zone: String,busy: Boolean,onDismiss: ()->Unit,onRepeat: ((ReminderRepeat)->Unit)?=null,onAction: (Reminder,String,Int)->Unit) {
+@Composable internal fun ReminderDetailSheet(reminder: Reminder,zone: String,busy: Boolean,onDismiss: ()->Unit,onRepeat: ((ReminderRepeat)->Unit)?=null,onEdit:((Boolean)->Unit)?=null,onAction: (Reminder,String,Int)->Unit) {
     val sheet=rememberModalBottomSheetState(skipPartiallyExpanded=true)
     val scope=rememberCoroutineScope()
     var editRepeat by remember {mutableStateOf(false)}
@@ -26,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=24.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(16.dp)) {
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                 Text("提醒详情",modifier=Modifier.weight(1f).semantics {heading()},style=MaterialTheme.typography.titleMedium)
+                if(onEdit!=null) IconButton({onEdit(true)},enabled=!busy){Icon(painterResource(R.drawable.agent_edit),"编辑提醒")}
                 IconButton({scope.launch {sheet.hide();onDismiss()}},modifier=Modifier.size(48.dp)) {Icon(Icons.Default.Close,contentDescription="关闭详情")}
             }
             Surface(shape=deskPanelShape(),color=deskPanelColor(),border=deskPanelBorder(),shadowElevation=deskPanelElevation().dp,modifier=Modifier.fillMaxWidth()) {
@@ -36,7 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
                         Text("提醒时间",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
                         DeskStateBadge(reminderStatusLabel(reminder))
                     }
-                    Text(reminderTime(reminder.remindAt,zone,true),style=MaterialTheme.typography.bodyLarge)
+                    Text(reminderTime(reminder.remindAt,zone,true),Modifier.fillMaxWidth().clickable(enabled=onEdit!=null&&!busy,onClickLabel="修改时间"){onEdit?.invoke(false)}.padding(vertical=8.dp),style=MaterialTheme.typography.bodyLarge)
                     if(reminder.nagMinutes>0) {
                         Text("每 ${reminder.nagMinutes} 分钟提醒，直到完成")
                         TextButton({onAction(reminder,"stop_nag",10)},enabled=!busy){ Text("停止重复") }
@@ -57,7 +60,7 @@ import androidx.compose.ui.text.font.FontWeight
             if(reminder.repeat!=null) {
                 DeskOutlinedButton({onAction(reminder,if(reminder.status=="paused") "resume" else "pause",10)},enabled=!busy,modifier=Modifier.fillMaxWidth()) {Text(if(reminder.status=="paused") "恢复重复提醒" else "暂停重复提醒")}
             }
-            if(onRepeat!=null) TextButton({editRepeat=true},enabled=!busy) {Text(if(reminder.repeat!=null) "修改重复频率" else "设置重复频率")}
+            if(onRepeat!=null) TextButton({if(onEdit!=null)onEdit(true) else editRepeat=true},enabled=!busy) {Text(if(reminder.repeat!=null) "修改重复频率" else "设置重复频率")}
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically) {
                 if(reminder.status!="paused") DeskButton({onAction(reminder,"complete",10)},enabled=!busy,modifier=Modifier.weight(1f)) {Text(if(reminder.repeat!=null) "完成本次" else "完成提醒")}
                 DeskOutlinedButton({onAction(reminder,"cancel",10)},enabled=!busy,modifier=Modifier.weight(1f)) {Text("取消提醒")}

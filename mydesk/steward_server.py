@@ -40,7 +40,7 @@ class Service:
         op=data['op']
         if op=='health':
             if self.w.now()-self.last>150:raise Unavailable('调度延迟')
-            if self.engine and not self.engine.online():raise Unavailable('DSH 运行服务离线')
+            if self.engine and not self.engine.online():raise Unavailable('Codex 运行服务离线')
             return {'ok':True}
         if op=='node':
             return self.w.report(data['token'],data['payload'])
@@ -57,6 +57,11 @@ class Service:
                 action=data['action']
                 if self.engine and action in ('engine','start','progress','amend','interrupt','decision','files'):
                     result=await self.engine.request(action,data['payload'])
+                    if action=='engine':
+                        result['runtime_engine']=result['engine']
+                        # Android through 4.3.0 checks this legacy protocol marker before sending.
+                        if data['payload'].get('runtime_protocol',1)==1:
+                            result['engine']='DSH'
                     if action=='decision':
                         from .autopilot import flush
                         try:await asyncio.wait_for(flush(self.w,self.desk),3)
@@ -183,7 +188,7 @@ async def main():
     os.umask(0o077)
     path=Path('/agent')
     config=json.loads((path/'config.json').read_text())
-    bridge=Path('/dsh')
+    bridge=Path('/codex')
     routes=Path('/routes.json')
     service=Service(path,Path('/link'),config['tokens'],config['user'],config['zone'],
                     bridge=bridge if bridge.is_dir() else None,

@@ -14,7 +14,7 @@ from .assistant_reminders import _reschedule
 from .domain import instant, stamp
 from .runtime import now_utc
 
-COMMANDS={'wxstep/submit','wxstep/plan/resume','wxstep/plan/stop',
+COMMANDS={'wxstep/submit','wxstep/plan/resume','wxstep/plan/stop','reminder/edit',
           'reminder/nag','reminder/create','reminder/repeat','reminder/action'}
 
 class Unavailable(ValueError):

@@ -44,6 +44,14 @@ class ReminderScheduler(val context: Context, val store: NativeStore) {
 
     // Alarm broadcast, websocket and service timer share the same delivery receipt and lock.
     suspend fun reconcile():Int = lock.withLock {
+        reconcileLocked()
+    }
+
+    suspend fun commit(update:suspend ()->Unit) = lock.withLock {
+        persistAndScheduleReminders(update) {reconcileLocked()}
+    }
+
+    private suspend fun reconcileLocked():Int {
         val current=store.visible()
         val now=Instant.now()
         var count=0
@@ -51,7 +59,7 @@ class ReminderScheduler(val context: Context, val store: NativeStore) {
             if (!Instant.parse(item.remindAt).isAfter(now) && deliverLocked(item,item.revision)) count++
         }
         scheduleLocked(current)
-        count
+        return count
     }
 
     suspend fun followDeadlines() {

@@ -23,7 +23,8 @@ internal suspend fun AppGraph.assistantCall(
     session: MyDeskApi, action: String, body: JsonObject = buildJsonObject { }
 ): JsonObject {
     if (assistantSession() !== session) throw CancellationException("登录状态已更新")
-    return inboxRequest("/api/assistant/$action", "POST", body)
+    val payload=if(action=="engine")JsonObject(body+("runtime_protocol" to JsonPrimitive(2))) else body
+    return inboxRequest("/api/assistant/$action", "POST", payload)
 }
 
 internal data class AssistantLine(
@@ -112,7 +113,7 @@ internal class AssistantModel(
     var attached = true
     var enginePanel by mutableStateOf(false)
     private var useDsh = false
-    val isDsh get() = engine.text("engine") == "DSH"
+    val supportsTasks get() = engine.text("engine") in setOf("Codex","DSH","DeepSeek")
     val hasSession get() = sessionId.isNotBlank()
     private var job: Job? = null
     val busy get() = progress.isNotEmpty()
@@ -344,7 +345,7 @@ internal class AssistantModel(
 
     private suspend fun submit(request: JsonObject, keepDraft: Boolean = false) {
         val streaming = useDsh && "text" in request
-        if (streaming && !isDsh) {
+        if (streaming && !supportsTasks) {
             error="请先重新连接 MyAgent"
             return
         }

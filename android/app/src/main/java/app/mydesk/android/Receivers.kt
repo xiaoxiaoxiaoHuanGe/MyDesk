@@ -17,6 +17,7 @@ class AlarmReceiver: BroadcastReceiver() {
                 ReminderDiagnostics.event("ready","authenticated=${graph.state.value.authenticated}")
                 if (graph.state.value.authenticated) {
                     val displayed=graph.scheduler.reconcile()
+                    ReminderWidgets.refresh(graph)
                     ReminderDiagnostics.event("delivery_done","display_requests=$displayed")
                 } else graph.scheduler.cancelAll()
             } catch(error: Exception) {
@@ -38,6 +39,7 @@ class NotificationActionReceiver: BroadcastReceiver() {
                 val action=NotificationInput.action(intent) ?: return@launch
                 runCatching { graph.repo.act(action.id,action.revision,action.action,action.minutes) }
                 graph.requestSync()
+                ReminderWidgets.refresh(graph)
             } finally { pending.finish() }
         }
     }
@@ -57,6 +59,7 @@ class RescheduleReceiver: BroadcastReceiver() {
                     }
                     graph.scheduler.reconcile()
                     graph.requestSync()
+                    ReminderWidgets.refresh(graph)
                 }
                 else graph.scheduler.cancelAll()
             } finally { pending.finish() }

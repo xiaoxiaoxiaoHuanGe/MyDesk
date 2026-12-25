@@ -311,6 +311,8 @@ class Runtime:
         if action == 'reminder/create':
             when = parse_time(payload.get('time', ''), self.config.get('timezone', 'Asia/Shanghai'), now)
             result = await self.db('create_reminder', payload.get('title'), when, now, repeat=payload.get('repeat'),nag_minutes=payload.get('nag_minutes',0))
+        elif action=='reminder/edit':
+            result=await self.db('edit_reminder',payload.get('id'),payload.get('revision'),payload.get('patch'),now)
         elif action=='reminder/nag':
             result=await self.db('set_nag',payload.get('id'),payload.get('revision'),payload.get('minutes'),now)
         elif action == 'reminder/repeat':
