@@ -40,6 +40,36 @@ class Jobs(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(.025)
         self.fail('task timeout: '+str(row))
 
+    async def test_voice_roundtrip(self):
+        audio=base64.b64encode(b'1234ftypvoice-test').decode()
+        body=dict(request_id=uuid4().hex,provider='openai',audio=audio,voice_seconds=6)
+        text='检查刚才的项目，不要重启'
+        with patch('mydesk.agent_voice.interpret',AsyncMock(return_value=(text,''))) as listen:
+            job=await self.call(**body)
+            done=await self.wait(job)
+            self.assertEqual(done['state'],'done',done)
+            self.assertEqual(done['text'],text)
+            self.assertEqual((await self.call(**body))['voice_id'],body['request_id'])
+            listen.assert_awaited_once()
+            self.run.assert_awaited_once()
+        sid=job['session_id']
+        msg=self.a.store.history('me',sid)['messages'][0]
+        self.assertEqual((msg['voice_id'],msg['voice_seconds']),(body['request_id'],6))
+        self.assertNotIn(audio,json.dumps(done))
+        self.assertEqual((await self.call('files',session_id=sid,voice_id=msg['voice_id']))['audio'],audio)
+        with self.assertRaises(ValueError):
+            await self.call('files',session_id=uuid4().hex,voice_id=msg['voice_id'])
+        with self.a.store.connect() as db:
+            self.assertNotIn(b'voice-test',db.execute('select clip from voice_clips').fetchone()[0])
+            db.execute('delete from conversations where id=?',(sid,))
+            self.assertEqual(db.execute('select count(*) from voice_clips').fetchone()[0],0)
+
+    async def test_voice_question_does_not_execute(self):
+        with patch('mydesk.agent_voice.interpret',AsyncMock(return_value=('修改提醒','几点？'))):
+            job=await self.call(request_id=uuid4().hex,provider='openai',audio='MTIzNGZ0eXA=',voice_seconds=3)
+            self.assertEqual((await self.wait(job))['reply'],'几点？')
+            self.run.assert_not_awaited()
+
     async def test_extended_task_budget(self):
         async def model(path,task,cfg,provider,tools,budget,*args,**kwargs):
             with patch.object(self.w,'consume') as consume,patch.object(self.engine.ledger,'total') as total:

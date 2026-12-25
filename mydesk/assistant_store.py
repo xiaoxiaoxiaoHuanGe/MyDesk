@@ -39,6 +39,11 @@ class AssistantStore:
                     text TEXT NOT NULL, created_at TEXT NOT NULL, response TEXT,
                     PRIMARY KEY(user, request_id));
                 CREATE INDEX IF NOT EXISTS turn_history ON turns(user,conversation,created_at);
+                CREATE TABLE IF NOT EXISTS voice_clips (
+                    owner TEXT, session TEXT, id TEXT, seconds INTEGER, clip BLOB NOT NULL,
+                    PRIMARY KEY(owner,session,id));
+                CREATE TRIGGER IF NOT EXISTS remove_conversation_voice AFTER DELETE ON conversations
+                    BEGIN DELETE FROM voice_clips WHERE owner=OLD.user AND session=OLD.id; END;
                 CREATE TABLE IF NOT EXISTS archived_chats (
                     user TEXT, id TEXT, PRIMARY KEY(user,id));
             ''')
@@ -97,12 +102,16 @@ class AssistantStore:
                                   'ORDER BY updated_at DESC LIMIT 100',(user,archived))
                 return dict(sessions=[dict(row) for row in rows])
             self._context(db, user, session_id)
-            rows = db.execute('SELECT text,created_at,response FROM turns WHERE user=? AND conversation=? '
-                              'AND response IS NOT NULL ORDER BY rowid DESC LIMIT 80',(user,session_id)).fetchall()
+            rows = db.execute('SELECT text,created_at,response,v.id,v.seconds FROM turns t LEFT JOIN voice_clips v '
+                              'ON v.owner=t.user AND v.session=t.conversation AND v.id=t.request_id '
+                              'WHERE user=? AND conversation=? AND response IS NOT NULL ORDER BY t.rowid DESC LIMIT 80',
+                              (user,session_id)).fetchall()
         messages = []
         for row in reversed(rows):
             answer = json.loads(row['response'])
             messages.append(dict(role='user',text=row['text'],created_at=row['created_at']))
+            if row['id']:
+                messages[-1].update(voice_id=row['id'],voice_seconds=row['seconds'])
             reply = dict(role='assistant',text=answer['reply'],created_at=row['created_at'],
                          steps=answer.get('steps',False))
             if row is rows[0] and answer.get('confirm_id'):

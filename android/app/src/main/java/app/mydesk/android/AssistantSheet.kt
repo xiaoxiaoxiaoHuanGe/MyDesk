@@ -248,7 +248,9 @@ private fun AssistantConversation(model: AssistantModel, recording: Boolean, onO
             Text("今天想做什么？", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(4.dp))
         }
         itemsIndexed(model.lines) { index, line ->
-            if(line.user) {
+            if (line.user && line.voiceId.isNotBlank()) {
+                key(line.voiceId) { VoiceBubble(line, model, userColor) }
+            } else if(line.user) {
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End) {
                     Surface(
                         modifier=Modifier.fillMaxWidth(.88f),

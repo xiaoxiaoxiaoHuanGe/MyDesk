@@ -59,8 +59,10 @@ def attachment(obj,provider):
         raise ValueError('仅支持 JPEG、PNG 和纯文本')
     return dict(name=name,mime=mime,data=obj['data'])
 
+from . import agent_voice
+
 def public_view(data):
-    return {k:v for k,v in data.items() if k in ('request_id','session_id','state','provider','text','progress',
+    return {k:v for k,v in data.items() if k in ('request_id','session_id','state','provider','text','progress','voice_id','voice_seconds',
         'reply','changed','evidence','report','engine','steps','confirm_id','operation_id','approval_id','trace','amendments','usage','cost','model','effort','elapsed_ms','images','outcome')}
 
 class Job:
@@ -235,7 +237,10 @@ class Engine:
 
     def admit(self,data):
         rid=_identifier(data.get('request_id'))
-        q=text_field(data.get('text'),'指令',2000)
+        voice='audio' in data
+        if voice and ('text' in data or 'attachment' in data):
+            raise ValueError('请单独发送语音')
+        q='语音消息' if voice else text_field(data.get('text'),'指令',2000)
         provider=data.get('provider','openai')
         signature=hashlib.sha256(encode({k:v for k,v in data.items() if k!='ip'}).encode()).hexdigest()
         with self.store.connect() as db:
@@ -259,6 +264,10 @@ class Engine:
             item=attachment(data.get('attachment'),provider)
             job=Job(dict(request_id=rid,session_id=sid,text=q,provider=provider,attachment=item,
                          ip=str(data.get('ip',''))[:1000]))
+            if voice:
+                self.config('openai')
+                job.data.update(agent_voice.save(db,self.store,self.user,sid,rid,data))
+                job.data['progress']='正在理解语音'
             db.execute('INSERT INTO dsh_tasks VALUES (?,?,?,?,?,?,?)',
                 (rid,self.user,sid,signature,self.watch.now(),'queued',encode(public_view(job.data))))
         self.active[rid]=job
@@ -269,6 +278,9 @@ class Engine:
     async def request(self,action,data):
         if action=='engine':return await self.settings(data)
         if action=='start':return self.admit(data)
+        if action=='files' and 'voice_id' in data:
+            return dict(audio=agent_voice.read(self.store,self.user,_identifier(data.get('session_id')),
+                                              _identifier(data['voice_id'])))
         if action=='files':return self.file_request(data)
         rid=_identifier(data.get('request_id'))
         job=self.active.get(rid)
@@ -336,11 +348,26 @@ class Engine:
             if d.get('stop'):raise asyncio.CancelledError
             d.update(state='running',progress='正在理解指令')
             self.persist(job)
+            question=''
+            if d.get('voice_id'):
+                sid=d['session_id']
+                audio=agent_voice.read(self.store,self.user,sid,rid)
+                history=self.store.history(self.user,sid)['messages'] if d['provider']=='openai' else []
+                d['text'],question=await agent_voice.interpret(self.config('openai'),audio,history)
+                if d.get('stop'):raise asyncio.CancelledError
+                with self.store.connect() as db:
+                    db.execute("UPDATE conversations SET title=? WHERE user=? AND id=? AND title='语音消息'",
+                               (d['text'][:42],self.user,sid))
+                self.persist(job)
             args={k:d[k] for k in ('request_id','session_id','text','provider','ip')}
             async with asyncio.timeout(3600):
                 async with self.operator.locks.setdefault(self.user,asyncio.Lock()):
                     job.in_effect=True
-                    if d.get('attachment'):
+                    if question:
+                        turn=await asyncio.to_thread(self.store.turn,self.user,args)
+                        result=dict(reply=question,changed=False,session_id=d['session_id'])
+                        await asyncio.to_thread(self.store.finish,turn,result)
+                    elif d.get('attachment'):
                         turn=await asyncio.to_thread(self.store.turn,self.user,args)
                         result=await ask(turn,d['ip'])
                         result.update(session_id=d['session_id'])

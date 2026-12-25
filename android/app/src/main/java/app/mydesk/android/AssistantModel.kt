@@ -40,7 +40,9 @@ internal data class AssistantLine(
     val elapsedMs:Long?=null,
     val outcome:String="",
     val images:List<String> = emptyList(),
-    val effort: String = ""
+    val effort: String = "",
+    val voiceId: String = "",
+    val voiceSeconds: Int = 0
 )
 
 private fun JsonObject.assistantLine(key: String) = AssistantLine(
@@ -58,7 +60,9 @@ private fun JsonObject.assistantLine(key: String) = AssistantLine(
     images=(this["images"] as? JsonArray).orEmpty().mapNotNull {
         (it as? JsonPrimitive)?.content?.takeIf(pictureId::matches)
     }.distinct(),
-    effort = text("effort","")
+    effort = text("effort",""),
+    voiceId = text("voice_id",""),
+    voiceSeconds = text("voice_seconds","").toIntOrNull() ?: 0
 )
 
 private fun AppGraph.refreshAfterAssistantChange(session: MyDeskApi) {
@@ -187,7 +191,7 @@ internal class AssistantModel(
                 live = null
                 return@run
             }
-            follow(row, messages.map { it.assistantLine("text") } + AssistantLine(true,row.text("text")))
+            follow(row, messages.map { it.assistantLine("text") } + row.assistantLine("text").copy(user=true))
         }
     }
 
@@ -260,7 +264,9 @@ internal class AssistantModel(
             }
             val message=data.text("reply","")
             val pending=state in listOf("running","queued","approval")
-            lines=base + updates + if (message.isBlank() || state=="approval" ||
+            val currentBase = if (base.lastOrNull()?.voiceId?.isNotBlank() == true && data.text("voice_id","") == base.last().voiceId)
+                base.dropLast(1) + base.last().copy(text=data.text("text","")) else base
+            lines=currentBase + updates + if (message.isBlank() || state=="approval" ||
                 (pending && (message.contains("以下为完整 Bash 程序") || data.text("approval_id","").isNotBlank())))
                 emptyList() else listOf(data.assistantLine("reply"))
             live=if (pending) data else null
@@ -344,7 +350,8 @@ internal class AssistantModel(
     }
 
     private suspend fun submit(request: JsonObject, keepDraft: Boolean = false) {
-        val streaming = useDsh && "text" in request
+        val voice = "audio" in request
+        val streaming = voice || (useDsh && "text" in request)
         if (streaming && !supportsTasks) {
             error="请先重新连接 MyAgent"
             return
@@ -361,7 +368,7 @@ internal class AssistantModel(
         voiceDraft = null
         if (sentDraft != null) draft = ""
         val filename = (payload["attachment"] as? JsonObject)?.text("name", "")
-        lines = previous + AssistantLine(true, if (filename.isNullOrBlank()) question else "$question\n📎 $filename")
+        lines = previous + if (voice) AssistantLine(true, "", voiceId=request.text("request_id"), voiceSeconds=request.text("voice_seconds").toInt()) else AssistantLine(true, if (filename.isNullOrBlank()) question else "$question\n📎 $filename")
 
         val response = try {
             call(if (streaming) "start" else "chat", payload).also {
@@ -381,6 +388,7 @@ internal class AssistantModel(
         sessionId = response.text("session_id")
         if (streaming) {
             if (!keepDraft) attachment = null
+            if (voice) lines = previous + response.assistantLine("text").copy(user=true)
             follow(response,lines)
             return
         }
@@ -388,17 +396,34 @@ internal class AssistantModel(
         if (response.text("changed") == "true") refresh()
     }
 
-    fun transcribe(recording: ByteArray, sendNow: Boolean, ip: String) = run("正在转写语音") {
+    var playingVoice by mutableStateOf("")
+    fun stopVoice(id: String) {
+        if (playingVoice == id) playingVoice = ""
+    }
+
+    suspend fun voiceBytes(id: String): ByteArray {
+        val result = call("files", buildJsonObject {
+            put("session_id", sessionId)
+            put("voice_id", id)
+        })
+        return withContext(Dispatchers.Default) { Base64.getDecoder().decode(result.text("audio")) }
+    }
+
+    fun transcribe(recording: ByteArray, sendNow: Boolean, ip: String, seconds: Int = 1) =
+        run(if (sendNow) "正在理解语音" else "正在转写语音") {
         val encoded = withContext(Dispatchers.Default) { Base64.getEncoder().encodeToString(recording) }
-        val data = call("transcribe", buildJsonObject { put("audio", encoded) })
-        val words = data.text("text", "").trim()
-        require(words.isNotEmpty()) { "没有识别出内容，请重试" }
         if (sendNow) {
-            val keepDraft = draft.isNotBlank()
-            if (!keepDraft) draft = words
-            progress = "正在处理"
-            submit(assistantChatRequest(sessionId, words, ip, retry), keepDraft)
+            submit(buildJsonObject {
+                put("request_id", java.util.UUID.randomUUID().toString())
+                if (sessionId.isNotBlank()) put("session_id", sessionId)
+                put("audio", encoded)
+                put("voice_seconds", seconds.coerceIn(1,60))
+                if (ip.isNotBlank()) put("ip", ip.take(1000))
+            }, keepDraft = true)
         } else {
+            val data = call("transcribe", buildJsonObject { put("audio", encoded) })
+            val words = data.text("text", "").trim()
+            require(words.isNotEmpty()) { "没有识别出内容，请重试" }
             draft = if (draft.isBlank()) words else draft.trimEnd() + " " + words
         }
     }

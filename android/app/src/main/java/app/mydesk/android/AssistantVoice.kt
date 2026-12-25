@@ -28,7 +28,7 @@ private const val HoldMillis = 420L
 internal const val MaxMillis = 60000L
 
 /** Unlink before capturing so even a crash leaves no audio file on disk. */
-private fun openRecording(context: Context): RandomAccessFile {
+internal fun openRecording(context: Context): RandomAccessFile {
     val path = File.createTempFile("desk-voice-", ".m4a", context.cacheDir)
     val file = try {
         RandomAccessFile(path, "rw")
@@ -181,6 +181,7 @@ internal fun AssistantVoiceComposer(
             expire()
             return
         }
+        val duration = ((SystemClock.elapsedRealtime() - capture.startedAt + 500) / 1000).toInt()
         val audio = try {
             capture.finish()
         } catch (_: Exception) {
@@ -190,7 +191,7 @@ internal fun AssistantVoiceComposer(
             pressed = false
             notify(false)
         }
-        model.transcribe(audio, sendNow, currentIp)
+        model.transcribe(audio, sendNow, currentIp, duration)
     }
     DisposableEffect(capture, lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
@@ -225,7 +226,7 @@ internal fun AssistantVoiceComposer(
     }
     val recordingStatus = when {
         !recording -> null
-        pressed -> "松开发送 · ${seconds} 秒"
+        pressed -> "上滑取消 · 松开发送 · ${seconds} 秒"
         else -> "录音中 · ${seconds} 秒"
     }
     AssistantComposer(
@@ -271,7 +272,7 @@ internal fun Modifier.voicePress(
             pressed(recording())
             val release = waitForUpOrCancellation()
             pressed(false)
-            if (release == null) cancel() else {
+            if (release == null || down.position.y - release.position.y > 48 * density) cancel() else {
                 release.consume()
                 if (release.uptimeMillis - down.uptimeMillis >= HoldMillis) finish(true)
             }

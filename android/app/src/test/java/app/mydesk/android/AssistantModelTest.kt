@@ -44,16 +44,18 @@ class AssistantModelTest {
 
     @Test fun successfulVoiceSendKeepsExistingTypedDraftAndExactNumbers() = runBlocking {
         model = AssistantModel { action, body ->
-            if (action == "transcribe") buildJsonObject { put("text", "微信步数从 0530 到 6810，1 小时") }
+            if (action == "engine") buildJsonObject { put("engine","Codex"); put("provider","openai") }
             else {
                 requests += body
-                buildJsonObject { put("session_id", "s1"); put("reply", "已接收") }
+                buildJsonObject { put("request_id",body.text("request_id")); put("voice_id",body.text("request_id")); put("text","微信步数从 0530 到 6810，1 小时"); put("session_id","s1"); put("reply","已接收") }
             }
         }
+        model.connectEngine()
         model.draft = "之前未发送的草稿"
         model.transcribe(byteArrayOf(1), sendNow = true, ip = "")
         withTimeout(5000) { model.viewModelScope.coroutineContext.job.children.toList().joinAll() }
-        assertEquals("微信步数从 0530 到 6810，1 小时", requests.single().text("text"))
+        assertEquals("AQ==", requests.single().text("audio"))
+        assertEquals("微信步数从 0530 到 6810，1 小时", model.lines.first().text)
         assertEquals("之前未发送的草稿", model.draft)
     }
 
@@ -168,13 +170,15 @@ class AssistantModelTest {
     @Test fun tapAppendsTranscriptionAndHoldSendsOnceBeforeReply() = runBlocking {
         val sent = CompletableDeferred<Unit>()
         model = AssistantModel { action, body ->
-            if (action == "transcribe") buildJsonObject { put("text", " 查询签到 ") }
+            if (action == "engine") buildJsonObject { put("engine","Codex"); put("provider","openai") }
+            else if (action == "transcribe") buildJsonObject { put("text", " 查询签到 ") }
             else {
                 requests += body
                 sent.complete(Unit)
                 response.await()
             }
         }
+        model.connectEngine()
         model.draft = "请"
         model.transcribe(byteArrayOf(1), sendNow = false, ip = "")
         withTimeout(5000) { model.viewModelScope.coroutineContext.job.children.toList().joinAll() }
@@ -185,10 +189,10 @@ class AssistantModelTest {
         model.draft = ""
         model.transcribe(byteArrayOf(1), sendNow = true, ip = "")
         withTimeout(5000) { sent.await() }
-        assertEquals("查询签到", requests.single().text("text"))
+        assertEquals("AQ==", requests.single().text("audio"))
         assertEquals("", model.draft)
-        assertEquals(listOf(AssistantLine(true, "查询签到")), model.lines)
-        response.complete(buildJsonObject { put("session_id", "s1"); put("reply", "已签到") })
+        assertEquals(requests.single().text("request_id"), model.lines.single().voiceId)
+        response.complete(buildJsonObject { put("session_id", "s1"); put("reply", "已签到"); put("request_id",requests.single().text("request_id")) })
         withTimeout(5000) { model.viewModelScope.coroutineContext.job.children.toList().joinAll() }
         assertEquals(2, model.lines.size)
     }

@@ -96,6 +96,19 @@ class AssistantComposerTest {
         assertEquals(0, cancellations)
     }
 
+    @Test fun voiceBubbleHidesIntentUntilTapped() {
+        val model = AssistantModel { _, _ -> error("展开内容不能发起请求") }
+        val line = AssistantLine(true, "只检查，不要重启", voiceId="voice-01", voiceSeconds=5)
+        compose.setContent { MaterialTheme { VoiceBubble(line, model, MaterialTheme.colorScheme.primary) } }
+        compose.onNodeWithContentDescription("播放语音").assertIsDisplayed()
+        compose.onNodeWithText(line.text).assertDoesNotExist()
+        val toggle = compose.onNodeWithText("5″", substring=true)
+        toggle.performClick()
+        compose.onNodeWithText(line.text).assertIsDisplayed()
+        toggle.performClick()
+        compose.onNodeWithText(line.text).assertDoesNotExist()
+    }
+
     @Test fun cancelledHoldDiscardsRecordingWithoutSending() {
         show()
         compose.onNodeWithContentDescription("语音输入").performTouchInput {
