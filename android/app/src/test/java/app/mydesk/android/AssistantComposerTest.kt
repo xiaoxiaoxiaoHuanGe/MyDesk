@@ -49,8 +49,8 @@ class AssistantComposerTest {
                             begin = { fail("Microphone permission already granted") },
                             start = { recording.value = "录音中 · 0 秒" },
                             pressed = { pressed = it },
-                            finish = { sendNow ->
-                                finishes += sendNow
+                            finish = {
+                                finishes += true
                                 recording.value = null
                             },
                             cancel = {
@@ -80,7 +80,7 @@ class AssistantComposerTest {
         assertEquals(0, cancellations)
     }
 
-    @Test fun releasingJustBeforeHoldThresholdKeepsRecordingUntilSecondTapWithoutSending() {
+    @Test fun shortTapKeepsRecordingUntilSecondTapThenSends() {
         show()
         compose.onNodeWithContentDescription("语音输入").performTouchInput {
             down(center)
@@ -92,7 +92,7 @@ class AssistantComposerTest {
         assertTrue(finishes.isEmpty())
         compose.onNodeWithContentDescription("结束录音").performTouchInput { click() }
         compose.onNodeWithContentDescription("语音输入").assertIsDisplayed()
-        assertEquals(listOf(false), finishes)
+        assertEquals(listOf(true), finishes)
         assertEquals(0, cancellations)
     }
 
@@ -107,6 +107,32 @@ class AssistantComposerTest {
         compose.onNodeWithText(line.text).assertIsDisplayed()
         toggle.performClick()
         compose.onNodeWithText(line.text).assertDoesNotExist()
+    }
+
+    @Test fun movingOutsideMicAndReturningFromCancelZoneStillSends() {
+        show()
+        compose.onNodeWithContentDescription("语音输入").performTouchInput {
+            down(center)
+            advanceEventTime(1500)
+            moveTo(center + androidx.compose.ui.geometry.Offset(width*2f, height*1f))
+            moveTo(center - androidx.compose.ui.geometry.Offset(0f, height*2.5f))
+            moveTo(center + androidx.compose.ui.geometry.Offset(width*2f, -height*1.5f))
+            up()
+        }
+        assertEquals(listOf(true), finishes)
+        assertEquals(0, cancellations)
+    }
+
+    @Test fun deliberateUpwardReleaseCancels() {
+        show()
+        compose.onNodeWithContentDescription("语音输入").performTouchInput {
+            down(center)
+            advanceEventTime(1400)
+            moveTo(center - androidx.compose.ui.geometry.Offset(0f, height*2f))
+            up()
+        }
+        assertTrue(finishes.isEmpty())
+        assertEquals(1, cancellations)
     }
 
     @Test fun cancelledHoldDiscardsRecordingWithoutSending() {

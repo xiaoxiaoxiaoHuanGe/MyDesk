@@ -15,6 +15,7 @@ internal interface VoiceDevice {
     fun start()
     /** False means that the active session is not available yet. */
     fun suppressNoise(): Boolean
+    fun peak(): Int? = null
     fun stop()
     fun release()
 }
@@ -59,6 +60,8 @@ internal class AndroidVoiceDevice(context: Context) : VoiceDevice {
         }
         return true
     }
+
+    override fun peak() = runCatching { input.maxAmplitude }.getOrNull()
 
     override fun stop() = input.stop()
 

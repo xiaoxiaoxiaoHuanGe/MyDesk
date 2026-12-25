@@ -42,6 +42,15 @@ class AssistantModelTest {
         Dispatchers.resetMain()
     }
 
+    @Test fun voiceDurationSilenceAndAmplitude() {
+        assertTrue(discardRecording(999, listOf(32000)))
+        assertFalse(discardRecording(1000, listOf(32000)))
+        assertTrue(discardRecording(4000, List(60) { 0 }))
+        assertFalse(discardRecording(2000, emptyList()))
+        val bars = voiceEnvelope(List(400) { if (it < 200) 0 else 4096 })
+        assertEquals("0".repeat(20) + "f".repeat(20), bars)
+    }
+
     @Test fun successfulVoiceSendKeepsExistingTypedDraftAndExactNumbers() = runBlocking {
         model = AssistantModel { action, body ->
             if (action == "engine") buildJsonObject { put("engine","Codex"); put("provider","openai") }
@@ -52,7 +61,7 @@ class AssistantModelTest {
         }
         model.connectEngine()
         model.draft = "之前未发送的草稿"
-        model.transcribe(byteArrayOf(1), sendNow = true, ip = "")
+        model.sendVoice(byteArrayOf(1), "", 3, "123abc")
         withTimeout(5000) { model.viewModelScope.coroutineContext.job.children.toList().joinAll() }
         assertEquals("AQ==", requests.single().text("audio"))
         assertEquals("微信步数从 0530 到 6810，1 小时", model.lines.first().text)
@@ -167,11 +176,10 @@ class AssistantModelTest {
         assertTrue(model.lines.isEmpty())
     }
 
-    @Test fun tapAppendsTranscriptionAndHoldSendsOnceBeforeReply() = runBlocking {
+    @Test fun voiceSendsOnceWithoutTranscriptionBeforeReply() = runBlocking {
         val sent = CompletableDeferred<Unit>()
         model = AssistantModel { action, body ->
             if (action == "engine") buildJsonObject { put("engine","Codex"); put("provider","openai") }
-            else if (action == "transcribe") buildJsonObject { put("text", " 查询签到 ") }
             else {
                 requests += body
                 sent.complete(Unit)
@@ -179,15 +187,7 @@ class AssistantModelTest {
             }
         }
         model.connectEngine()
-        model.draft = "请"
-        model.transcribe(byteArrayOf(1), sendNow = false, ip = "")
-        withTimeout(5000) { model.viewModelScope.coroutineContext.job.children.toList().joinAll() }
-        assertEquals("请 查询签到", model.draft)
-        assertTrue(model.lines.isEmpty())
-        assertTrue(requests.isEmpty())
-
-        model.draft = ""
-        model.transcribe(byteArrayOf(1), sendNow = true, ip = "")
+        model.sendVoice(byteArrayOf(1), "", 3, "123abc")
         withTimeout(5000) { sent.await() }
         assertEquals("AQ==", requests.single().text("audio"))
         assertEquals("", model.draft)

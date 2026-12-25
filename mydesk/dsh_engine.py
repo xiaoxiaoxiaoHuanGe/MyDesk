@@ -62,7 +62,7 @@ def attachment(obj,provider):
 from . import agent_voice
 
 def public_view(data):
-    return {k:v for k,v in data.items() if k in ('request_id','session_id','state','provider','text','progress','voice_id','voice_seconds',
+    return {k:v for k,v in data.items() if k in ('request_id','session_id','state','provider','text','progress','voice_id','voice_seconds','waveform',
         'reply','changed','evidence','report','engine','steps','confirm_id','operation_id','approval_id','trace','amendments','usage','cost','model','effort','elapsed_ms','images','outcome')}
 
 class Job:
@@ -265,6 +265,10 @@ class Engine:
             job=Job(dict(request_id=rid,session_id=sid,text=q,provider=provider,attachment=item,
                          ip=str(data.get('ip',''))[:1000]))
             if voice:
+                waveform=data.get('waveform','')
+                if not isinstance(waveform,str) or not re.fullmatch('[0-9a-f]{0,40}',waveform):
+                    raise ValueError('录音波形无效')
+                job.data['waveform']=waveform
                 self.config('openai')
                 job.data.update(agent_voice.save(db,self.store,self.user,sid,rid,data))
                 job.data['progress']='正在理解语音'
@@ -394,6 +398,8 @@ class Engine:
                     if saved and saved[0]:
                         answer=json.loads(saved[0])
                         answer.update(elapsed_ms=d['elapsed_ms'],outcome=d['outcome'],usage=d['usage'])
+                        if d.get('waveform'):
+                            answer['waveform']=d['waveform']
                         db.execute('UPDATE turns SET response=? WHERE user=? AND request_id=?',(encode(answer),self.user,rid))
             d.pop('approval_id',None)
             if d['state'] in ('failed','cancelled'):

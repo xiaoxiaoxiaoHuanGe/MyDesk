@@ -112,6 +112,8 @@ class AssistantStore:
             messages.append(dict(role='user',text=row['text'],created_at=row['created_at']))
             if row['id']:
                 messages[-1].update(voice_id=row['id'],voice_seconds=row['seconds'])
+                if answer.get('waveform'):
+                    messages[-1]['waveform']=answer['waveform']
             reply = dict(role='assistant',text=answer['reply'],created_at=row['created_at'],
                          steps=answer.get('steps',False))
             if row is rows[0] and answer.get('confirm_id'):

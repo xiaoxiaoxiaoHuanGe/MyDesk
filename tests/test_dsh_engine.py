@@ -42,7 +42,9 @@ class Jobs(unittest.IsolatedAsyncioTestCase):
 
     async def test_voice_roundtrip(self):
         audio=base64.b64encode(b'1234ftypvoice-test').decode()
-        body=dict(request_id=uuid4().hex,provider='openai',audio=audio,voice_seconds=6)
+        body=dict(request_id=uuid4().hex,provider='openai',audio=audio,voice_seconds=6,waveform='1234abcd')
+        with self.assertRaisesRegex(ValueError,'波形'):
+            await self.call(**dict(body,waveform='f'*41))
         text='检查刚才的项目，不要重启'
         with patch('mydesk.agent_voice.interpret',AsyncMock(return_value=(text,''))) as listen:
             job=await self.call(**body)
@@ -55,6 +57,8 @@ class Jobs(unittest.IsolatedAsyncioTestCase):
         sid=job['session_id']
         msg=self.a.store.history('me',sid)['messages'][0]
         self.assertEqual((msg['voice_id'],msg['voice_seconds']),(body['request_id'],6))
+        self.assertEqual(job['waveform'],msg['waveform'])
+        self.assertEqual(msg['waveform'],body['waveform'])
         self.assertNotIn(audio,json.dumps(done))
         self.assertEqual((await self.call('files',session_id=sid,voice_id=msg['voice_id']))['audio'],audio)
         with self.assertRaises(ValueError):

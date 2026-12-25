@@ -42,7 +42,8 @@ internal data class AssistantLine(
     val images:List<String> = emptyList(),
     val effort: String = "",
     val voiceId: String = "",
-    val voiceSeconds: Int = 0
+    val voiceSeconds: Int = 0,
+    val waveform: String = ""
 )
 
 private fun JsonObject.assistantLine(key: String) = AssistantLine(
@@ -62,7 +63,8 @@ private fun JsonObject.assistantLine(key: String) = AssistantLine(
     }.distinct(),
     effort = text("effort",""),
     voiceId = text("voice_id",""),
-    voiceSeconds = text("voice_seconds","").toIntOrNull() ?: 0
+    voiceSeconds = text("voice_seconds","").toIntOrNull() ?: 0,
+    waveform = text("waveform","")
 )
 
 private fun AppGraph.refreshAfterAssistantChange(session: MyDeskApi) {
@@ -368,7 +370,7 @@ internal class AssistantModel(
         voiceDraft = null
         if (sentDraft != null) draft = ""
         val filename = (payload["attachment"] as? JsonObject)?.text("name", "")
-        lines = previous + if (voice) AssistantLine(true, "", voiceId=request.text("request_id"), voiceSeconds=request.text("voice_seconds").toInt()) else AssistantLine(true, if (filename.isNullOrBlank()) question else "$question\n📎 $filename")
+        lines = previous + if (voice) AssistantLine(true, "", voiceId=request.text("request_id"), voiceSeconds=request.text("voice_seconds").toInt(), waveform=request.text("waveform","")) else AssistantLine(true, if (filename.isNullOrBlank()) question else "$question\n📎 $filename")
 
         val response = try {
             call(if (streaming) "start" else "chat", payload).also {
@@ -409,22 +411,16 @@ internal class AssistantModel(
         return withContext(Dispatchers.Default) { Base64.getDecoder().decode(result.text("audio")) }
     }
 
-    fun transcribe(recording: ByteArray, sendNow: Boolean, ip: String, seconds: Int = 1) =
-        run(if (sendNow) "正在理解语音" else "正在转写语音") {
-        val encoded = withContext(Dispatchers.Default) { Base64.getEncoder().encodeToString(recording) }
-        if (sendNow) {
+    fun sendVoice(recording: ByteArray, ip: String, seconds: Int, waveform: String) =
+        run("正在理解语音") {
+            val encoded = withContext(Dispatchers.Default) { Base64.getEncoder().encodeToString(recording) }
             submit(buildJsonObject {
                 put("request_id", java.util.UUID.randomUUID().toString())
                 if (sessionId.isNotBlank()) put("session_id", sessionId)
                 put("audio", encoded)
                 put("voice_seconds", seconds.coerceIn(1,60))
+                put("waveform", waveform)
                 if (ip.isNotBlank()) put("ip", ip.take(1000))
             }, keepDraft = true)
-        } else {
-            val data = call("transcribe", buildJsonObject { put("audio", encoded) })
-            val words = data.text("text", "").trim()
-            require(words.isNotEmpty()) { "没有识别出内容，请重试" }
-            draft = if (draft.isBlank()) words else draft.trimEnd() + " " + words
         }
-    }
 }

@@ -10,6 +10,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -33,7 +35,10 @@ internal fun AssistantComposer(
     busy: Boolean,
     recordingStatus: String?,
     onVoiceClick: () -> Unit,
-    voiceModifier: Modifier = Modifier
+    voiceModifier: Modifier = Modifier,
+    levels: List<Int> = emptyList(),
+    cancelling: Boolean = false,
+    onCancel: (() -> Unit)? = null
 ) {
     val colors = MaterialTheme.colorScheme
     val recording = recordingStatus != null
@@ -41,7 +46,8 @@ internal fun AssistantComposer(
     val inputState = remember { MutableInteractionSource() }
     val focused by inputState.collectIsFocusedAsState()
     val border = when {
-        recording -> colors.error
+        cancelling -> colors.error
+        recording -> colors.primary
         focused -> colors.primary
         else -> colors.outlineVariant
     }
@@ -51,7 +57,7 @@ internal fun AssistantComposer(
         modifier = Modifier.fillMaxWidth(),
         color = shellColor,
         shape = shellShape,
-        border = BorderStroke(1.dp,if(recording) colors.error else if(focused) colors.primary else border),
+        border = BorderStroke(1.dp,border),
         shadowElevation=2.dp
     ) {
         Row(
@@ -64,7 +70,7 @@ internal fun AssistantComposer(
                     role = Role.Button
                     contentDescription = if (recording) "结束录音" else "语音输入"
                     if (busy) disabled()
-                    else onClick(if (recording) "转写语音" else "开始录音") {
+                    else onClick(if (recording) "发送语音" else "开始录音") {
                         onVoiceClick()
                         true
                     }
@@ -79,13 +85,13 @@ internal fun AssistantComposer(
             ) {
                 Box(
                     Modifier.size(44.dp).background(
-                        if (recording) colors.errorContainer else Color(0xFFEADBC7),
+                        if (cancelling) colors.errorContainer else Color(0xFFEADBC7),
                         CircleShape
                     ),
                     contentAlignment = Alignment.Center
                 ) {
                     if (recording) {
-                        Box(Modifier.size(15.dp).background(colors.onErrorContainer, RoundedCornerShape(3.dp)))
+                        Box(Modifier.size(15.dp).background(if (cancelling) colors.error else Color(0xFF765137), RoundedCornerShape(3.dp)))
                     } else {
                         Icon(
                             painterResource(R.drawable.shortcut_voice), contentDescription = null,
@@ -115,12 +121,19 @@ internal fun AssistantComposer(
                     }
                 )
             } else {
-                Box(center, contentAlignment = Alignment.Center) {
-                    Text(recordingStatus, color = colors.error, style = MaterialTheme.typography.bodyMedium,
+                Row(center, verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val ink = if (cancelling) colors.error else colors.primary
+                    LiveBars(levels, ink, Modifier.weight(1f).height(32.dp))
+                    Text(recordingStatus, color = ink, style = MaterialTheme.typography.labelMedium,
                         textAlign = TextAlign.Center)
                 }
             }
-            IconButton(onClick = onSend, enabled = canSend, modifier = Modifier.size(48.dp)) {
+            if (recording && onCancel != null) {
+                IconButton(onClick = onCancel) {
+                    Icon(Icons.Default.Close, "取消录音")
+                }
+            } else IconButton(onClick = onSend, enabled = canSend, modifier = Modifier.size(48.dp)) {
                 Box(
                     modifier = Modifier.size(44.dp).background(
                         if (canSend) colors.primary else colors.onSurface.copy(alpha = .10f), CircleShape

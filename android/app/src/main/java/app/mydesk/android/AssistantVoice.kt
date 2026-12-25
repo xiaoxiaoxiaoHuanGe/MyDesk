@@ -11,7 +11,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.platform.LocalView
+import android.view.HapticFeedbackConstants
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
@@ -108,6 +110,8 @@ internal class VoiceCapture(
         }
     }
 
+    fun peak() = recorder?.peak()
+
     fun finish(): ByteArray {
         try {
             val audio = checkNotNull(file)
@@ -139,6 +143,10 @@ internal fun AssistantVoiceComposer(
     onRecording: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
+    var cancelling by remember { mutableStateOf(false) }
+    val peaks = remember { mutableListOf<Int>() }
+    var recent by remember { mutableStateOf(emptyList<Int>()) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val capture = remember { VoiceCapture() }
     val recording = capture.startedAt != 0L
@@ -148,6 +156,7 @@ internal fun AssistantVoiceComposer(
     var seconds by remember { mutableIntStateOf(0) }
 
     fun cancel() {
+        cancelling = false
         capture.cancel()
         pressed = false
         notify(false)
@@ -156,7 +165,11 @@ internal fun AssistantVoiceComposer(
         if (model.busy || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
         model.error = ""
         try {
+            model.playingVoice = ""
+            peaks.clear()
+            recent = emptyList()
             capture.start(context)
+            view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
             seconds = 0
             notify(true)
         } catch (_: Exception) {
@@ -175,13 +188,19 @@ internal fun AssistantVoiceComposer(
         cancel()
         model.error = "录音已达到 60 秒，已取消本次录音。请缩短后重试。"
     }
-    fun finish(sendNow: Boolean) {
+    fun finish() {
         if (capture.startedAt == 0L) return
         if (SystemClock.elapsedRealtime() - capture.startedAt >= MaxMillis) {
             expire()
             return
         }
-        val duration = ((SystemClock.elapsedRealtime() - capture.startedAt + 500) / 1000).toInt()
+        val elapsed = SystemClock.elapsedRealtime() - capture.startedAt
+        capture.peak()?.let(peaks::add)
+        if (discardRecording(elapsed, peaks)) {
+            cancel()
+            return
+        }
+        val duration = ((elapsed + 500) / 1000).toInt()
         val audio = try {
             capture.finish()
         } catch (_: Exception) {
@@ -191,7 +210,12 @@ internal fun AssistantVoiceComposer(
             pressed = false
             notify(false)
         }
-        model.transcribe(audio, sendNow, currentIp, duration)
+        model.sendVoice(audio, currentIp, duration, voiceEnvelope(peaks))
+    }
+    DisposableEffect(view, recording) {
+        val previous = view.keepScreenOn
+        if (recording) view.keepScreenOn = true
+        onDispose { if (recording) view.keepScreenOn = previous }
     }
     DisposableEffect(capture, lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
@@ -220,14 +244,19 @@ internal fun AssistantVoiceComposer(
                 expire()
                 break
             }
-            delay(200)
-            if (capture.startedAt == start) capture.refreshSuppression()
+            delay(65)
+            if (capture.startedAt == start) {
+                capture.peak()?.let { peaks.add(it) }
+                recent = peaks.takeLast(9)
+                if (elapsed % 200 < 65) capture.refreshSuppression()
+            }
         }
     }
     val recordingStatus = when {
         !recording -> null
-        pressed -> "上滑取消 · 松开发送 · ${seconds} 秒"
-        else -> "录音中 · ${seconds} 秒"
+        cancelling -> "松开取消"
+        pressed -> "上滑取消 · ${seconds}s"
+        else -> "再点发送 · ${seconds}s"
     }
     AssistantComposer(
         value = model.draft,
@@ -235,7 +264,10 @@ internal fun AssistantVoiceComposer(
         onSend = { model.send(ip) },
         busy = model.busy,
         recordingStatus = recordingStatus,
-        onVoiceClick = { if (capture.startedAt == 0L) begin() else finish(false) },
+        onVoiceClick = { if (capture.startedAt == 0L) begin() else finish() },
+        levels = recent,
+        cancelling = cancelling,
+        onCancel = ::cancel,
         voiceModifier = Modifier.voicePress(
             busy = model.busy,
             recording = { capture.startedAt != 0L },
@@ -243,6 +275,10 @@ internal fun AssistantVoiceComposer(
             begin = ::begin,
             start = ::start,
             pressed = { pressed = it },
+            onZoneChange = {
+                if (it && !cancelling) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                cancelling = it
+            },
             finish = ::finish,
             cancel = ::cancel
         )
@@ -256,26 +292,43 @@ internal fun Modifier.voicePress(
     begin: () -> Unit,
     start: () -> Unit,
     pressed: (Boolean) -> Unit,
-    finish: (Boolean) -> Unit,
+    finish: () -> Unit,
+    onZoneChange: (Boolean) -> Unit = {},
     cancel: () -> Unit
 ): Modifier = pointerInput(busy) {
     if (busy) return@pointerInput
     awaitEachGesture {
         val down = awaitFirstDown()
         down.consume()
-        if (recording()) {
-            waitForUpOrCancellation()?.let { it.consume(); finish(false) }
-        } else if (!hasPermission()) {
-            waitForUpOrCancellation()?.let { it.consume(); begin() }
-        } else {
+        val stopping = recording()
+        val permission = hasPermission()
+        if (!stopping && permission) {
             start()
             pressed(recording())
-            val release = waitForUpOrCancellation()
-            pressed(false)
-            if (release == null || down.position.y - release.position.y > 48 * density) cancel() else {
-                release.consume()
-                if (release.uptimeMillis - down.uptimeMillis >= HoldMillis) finish(true)
+        }
+        var released = false
+        try {
+            // Follow the original finger outside the button before the sheet consumes drags.
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val finger = event.changes.firstOrNull { it.id == down.id } ?: break
+                if (finger.isConsumed || event.changes.any { it.id != down.id && it.pressed }) break
+                val cancelZone = down.position.y - finger.position.y >= 90f * density
+                finger.consume()
+                if (recording()) onZoneChange(cancelZone)
+                if (finger.pressed) continue
+                released = true
+                when {
+                    cancelZone -> cancel()
+                    !permission -> begin()
+                    stopping || finger.uptimeMillis - down.uptimeMillis >= HoldMillis -> finish()
+                }
+                break
             }
+        } finally {
+            pressed(false)
+            onZoneChange(false)
+            if (!released && recording()) cancel()
         }
     }
 }

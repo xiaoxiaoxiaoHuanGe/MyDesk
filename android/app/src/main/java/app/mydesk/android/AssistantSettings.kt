@@ -125,7 +125,7 @@ internal fun AssistantSettingsSheet(graph: AppGraph, onClose: () -> Unit) {
                         clearFeedback()
                     })
                 }
-                Text("这里配置主模型和语音转写。打开 MyAgent，点左上角模型名可配置 DeepSeek 或手动切换。",
+                Text("这里配置主模型和语音理解。打开 MyAgent，点左上角模型名可配置 DeepSeek 或手动切换。",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 val valid = !busy && credentials && config.model.isNotBlank()
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp),
