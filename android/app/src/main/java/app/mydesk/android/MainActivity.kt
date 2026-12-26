@@ -123,7 +123,7 @@ class MainActivity: ComponentActivity() {
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable private fun Workbench(state: HomeState,graph: AppGraph,localIp: LocalIpState,refreshLocalIp: ()->Unit,notify: ()->Unit,exact: ()->Unit,settings: ()->Unit,open: (String)->Unit,notificationLaunch: NotificationLaunch?,onNotificationHandled: ()->Unit) {
+@Composable internal fun Workbench(state: HomeState,graph: AppGraph,localIp: LocalIpState,refreshLocalIp: ()->Unit,notify: ()->Unit,exact: ()->Unit,settings: ()->Unit,open: (String)->Unit,notificationLaunch: NotificationLaunch?,onNotificationHandled: ()->Unit) {
     val pagerState=rememberPagerState(pageCount={DeskPage.COUNT})
     val tab=pagerState.settledPage
     val pageScope=rememberCoroutineScope()
@@ -273,7 +273,8 @@ class MainActivity: ComponentActivity() {
                 "steps"->openSteps()
                 "new_reminder"->newReminder=true
             }
-            if(shortcut!="steps") listStates[page].scrollToItem(if(shortcut=="mail"||shortcut=="notice") 2 else 0)
+            // Both detail pages detach the tools list. Don't wait for it to be laid out.
+            if(shortcut!="steps" && shortcut!="delta") listStates[page].scrollToItem(if(shortcut=="mail"||shortcut=="notice") 2 else 0)
         } else {
             when(target.section) {
                 NotificationSection.REMINDERS->{

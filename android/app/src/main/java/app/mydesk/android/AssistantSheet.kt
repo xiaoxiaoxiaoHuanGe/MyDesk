@@ -88,9 +88,11 @@ internal fun AssistantSheet(
         BackHandler(enabled = model.history || full || model.enginePanel) {
             if (model.enginePanel) model.enginePanel=false else if (model.history) model.toggleHistory() else full = false
         }
+        // Keep the modal's expanded anchor stable as the composer, live controls and
+        // streamed replies replace one another, including during the opening animation.
         Column(
             modifier = Modifier.fillMaxWidth().imePadding()
-                .then(if (expanded) Modifier.fillMaxHeight() else Modifier.heightIn(max = (height * 0.79f).dp))
+                .then(if (expanded) Modifier.fillMaxHeight() else Modifier.height((height * 0.79f).dp))
                 .padding(horizontal = 16.dp).padding(bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -120,7 +122,7 @@ internal fun AssistantSheet(
                     recording = recording,
                     onOperation = onOperation,
                     openSteps = { onClose(); onOpenSteps() },
-                    modifier = Modifier.weight(1f, fill = expanded)
+                    modifier = Modifier.weight(1f)
                 )
             }
             val activeTask=model.live

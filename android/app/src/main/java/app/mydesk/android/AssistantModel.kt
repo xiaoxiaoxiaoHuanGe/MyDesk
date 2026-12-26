@@ -277,7 +277,8 @@ internal class AssistantModel(
                 if (data.text("changed")=="true") refresh()
                 return
             }
-            progress=data.text("progress","正在处理")
+            // A running task may have no status text between streamed updates.
+            progress=data.text("progress","").ifBlank { "正在处理" }
             if (!attached) return
             delay(if (state=="approval") 1200 else 550)
             try {

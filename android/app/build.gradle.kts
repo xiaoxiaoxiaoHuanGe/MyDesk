@@ -31,8 +31,8 @@ android {
         applicationId = "app.mydesk.android"
         minSdk = 26
         targetSdk = 36
-        versionCode = 51
-        versionName = "4.6.1"
+        versionCode = 52
+        versionName = "4.6.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true; buildConfig = true }

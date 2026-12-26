@@ -181,7 +181,7 @@ internal fun DshRunControls(data:JsonObject,busy:Boolean,action:(String,Boolean,
     }
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
             CircularProgressIndicator(Modifier.size(16.dp),strokeWidth=2.dp)
-            Text(data.text("progress","正在执行"),Modifier.weight(1f),style=MaterialTheme.typography.bodySmall,
+            Text(data.text("progress","").ifBlank { "正在执行" },Modifier.weight(1f),style=MaterialTheme.typography.bodySmall,
                 maxLines=2,overflow=TextOverflow.Ellipsis)
             DeskOutlinedButton({writing=true},enabled=!busy && data.text("state")=="running"){Text("补充")}
             DeskOutlinedButton({action("interrupt",false,"")},enabled=!busy){Text("停止")}
