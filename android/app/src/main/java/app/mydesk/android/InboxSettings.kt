@@ -1,6 +1,7 @@
 package app.mydesk.android
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
@@ -16,6 +17,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.*
 
 internal fun inboxReadMatches(row: JsonObject,payload: JsonObject): Boolean =
@@ -29,104 +31,199 @@ internal fun inboxReadMatches(row: JsonObject,payload: JsonObject): Boolean =
         DeskOutlinedButton({open(null)},modifier=Modifier.fillMaxWidth()) {Text("查看全部")}
     }
 }
+private const val INBOX_SIZE=20
+private const val AGENT_INBOX="00000000000000000000000000000001"
+
+internal data class InboxWindow(val rows:List<JsonObject>,val number:Int,val pages:Int,val inbox:Int,
+                               val archive:Int,val anchor:Long?,val cached:Boolean=false)
+
+internal fun offlineInbox(rows:List<JsonObject>,source:String,archived:Boolean,number:Int):InboxWindow {
+    val scoped=rows.filter {source.isEmpty() || it.text("source_id")==source}
+        .sortedByDescending {it.text("seq").toLongOrNull()?:0}
+    val (old,current)=scoped.partition {it.text("archived_at","").isNotBlank()}
+    val visible=if(archived)old else current
+    val pages=maxOf(1,(visible.size+INBOX_SIZE-1)/INBOX_SIZE)
+    val page=number.coerceIn(1,pages)
+    return InboxWindow(visible.drop((page-1)*INBOX_SIZE).take(INBOX_SIZE),page,pages,current.size,old.size,null,true)
+}
+
+private suspend fun AppGraph.loadInboxWindow(source:String,archived:Boolean,number:Int,anchor:Long?):InboxWindow {
+    val url="/api/inbox?limit=$INBOX_SIZE&archived=$archived&page=$number"+
+        (if(number>1&&anchor!=null)"&anchor=$anchor" else "")+
+        (if(source.isNotBlank())"&source_id=$source" else "")
+    val result=inboxRequest(url)
+    if("pages" !in result)throw IllegalStateException("请升级通知服务")
+    val rows=result.rows("items")
+    repo.cacheInbox(rows)
+    val pending=store.inboxPending().map {deskJson.parseToJsonElement(it.json).jsonObject}
+    val seen=rows.map {row->
+        if(pending.any {inboxReadMatches(row,it)}) JsonObject(row+("read_at" to JsonPrimitive("pending"))) else row
+    }
+    return InboxWindow(seen,result.text("page").toInt(),result.text("pages").toInt(),
+        result.text("inbox_count").toInt(),result.text("archive_count").toInt(),result.text("anchor").toLongOrNull())
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable internal fun InboxSheet(graph: AppGraph,snapshot: JsonObject,close: ()->Unit,initial: String?=null) {
-    val scope=rememberCoroutineScope();var rows by remember {mutableStateOf<List<JsonObject>>(emptyList())}
-    var source by rememberSaveable {mutableStateOf("")};var detail by remember {mutableStateOf<JsonObject?>(null)}
-    var cursor by remember {mutableStateOf<Long?>(null)};var busy by remember {mutableStateOf(false)}
+@Composable internal fun InboxSheet(graph:AppGraph,snapshot:JsonObject,close:()->Unit,initial:String?=null,
+                                     onManage:()->Unit={}) {
+    val info=snapshot.obj("inbox")
+    val scope=rememberCoroutineScope()
+    val zone=snapshot.text("timezone","Asia/Shanghai")
+    val list=rememberLazyListState()
+    var source by rememberSaveable {mutableStateOf("")}
     var archived by rememberSaveable {mutableStateOf(false)}
+    var requested by rememberSaveable {mutableIntStateOf(1)}
+    var anchor by rememberSaveable {mutableStateOf<Long?>(null)}
+    var page by remember {mutableStateOf<InboxWindow?>(null)}
+    var detail by remember {mutableStateOf<JsonObject?>(null)}
+    var busy by remember {mutableStateOf(false)}
+    var loading by remember {mutableStateOf(false)}
     var message by remember {mutableStateOf("")}
-    var cutoff by remember {mutableLongStateOf(0L)}
-    val supported=snapshot.obj("capabilities").text("inbox")=="true"
-    suspend fun load(more: Boolean=false) {
-        if(busy||!supported)return;busy=true;message=""
+    var refresh by remember {mutableIntStateOf(0)}
+    var newItems by remember {mutableStateOf(false)}
+    fun reset() {
+        requested=1;anchor=null;page=null;newItems=false;refresh++
+        scope.launch{list.scrollToItem(0)}
+    }
+    val sources=info.rows("sources")
+    LaunchedEffect(sources,source) {
+        if(source.isNotEmpty()&&source!=AGENT_INBOX&&sources.none {it.text("id")==source}){
+            source="";reset()
+        }
+    }
+    // Keep the arrival boundary fixed on older pages. A newer notification must not displace the row being read.
+    LaunchedEffect(source,archived,requested,refresh,info,detail==null) {
+        if(detail!=null)return@LaunchedEffect
+        if(requested>1&&anchor!=null && (info.text("latest_seq","").toLongOrNull()?:0)>anchor!!)newItems=true
+        loading=true
         try {
-            val result=graph.inboxRequest("/api/inbox?limit=50&archived=$archived"+(if(more&&cursor!=null) "&before=$cursor" else "")+(if(source.isNotBlank()) "&source_id=$source" else ""))
-            val page=result.rows("items");graph.repo.cacheInbox(page)
-            val pending=graph.store.inboxPending().map {deskJson.parseToJsonElement(it.json).jsonObject}
-            val visible=page.map {row->if(pending.any {inboxReadMatches(row,it)}) buildJsonObject {row.forEach {(k,v)->put(k,v)};put("read_at","pending")} else row}
-            rows=if(more) (rows+visible).distinctBy {it.text("id")} else visible
-            cursor=result["next_cursor"]?.jsonPrimitive?.longOrNull
-            cutoff=maxOf(cutoff,rows.maxOfOrNull {it.text("seq").toLong()} ?: 0)
-        } catch(error: Exception) {
-            if(error is kotlinx.coroutines.CancellationException)throw error
-            val cached=graph.store.inboxCache().filter {(source.isEmpty()||it.text("source_id")==source) && it.text("archived_at","").isNotBlank()==archived}
-            if(!more) {
-                val pending=graph.store.inboxPending().map {deskJson.parseToJsonElement(it.json).jsonObject}
-                rows=cached.map {row->if(pending.any {inboxReadMatches(row,it)}) buildJsonObject {row.forEach {(k,v)->put(k,v)};put("read_at","pending")} else row}
-                cutoff=maxOf(cutoff,rows.maxOfOrNull {it.text("seq").toLong()} ?: 0)
+            val value=graph.loadInboxWindow(source,archived,requested,anchor)
+            page=value;anchor=value.anchor
+            if(value.number!=requested)requested=value.number
+            message=""
+        }catch(cancel:CancellationException){throw cancel}
+        catch(e:Exception){
+            if(page==null||page?.number!=requested) {
+                val cached=offlineInbox(graph.store.inboxCache(),source,archived,requested)
+                page=cached
+                if(cached.number!=requested)requested=cached.number
             }
-            message=if(error is ApiError && error.status==404) "服务器暂未支持通知收件箱" else "离线缓存；${error.message ?: "读取失败，可重试"}"
-        } finally {busy=false}
+            message=if(e is ApiError&&e.status==404)"服务器暂未支持通知收件箱"
+                    else if(e.message=="请升级通知服务")"请升级通知服务" else "离线缓存 · 总数仅含本机记录"
+        }finally{loading=false}
     }
-    suspend fun open(id: String) {
-        message=""
-        try {detail=graph.inboxRequest("/api/inbox/$id");graph.repo.cacheInbox(listOf(detail!!))}
-        catch(error: Exception) {if(error is kotlinx.coroutines.CancellationException)throw error;detail=if(error is ApiError && error.status==404) null else graph.store.inboxMessage(id);message=if(detail==null) "该通知已清理或尚未缓存" else "显示离线缓存"}
+    suspend fun open(id:String) {
+        if(busy)return
+        busy=true
+        try{
+            val body=graph.inboxRequest("/api/inbox/$id")
+            graph.repo.cacheInbox(listOf(body))
+            detail=body;message=""
+        }catch(cancel:CancellationException){throw cancel}
+        catch(e:Exception) {
+            detail=if(e is ApiError&&e.status==404)null else graph.store.inboxMessage(id)
+            message=if(detail==null)"通知已清理或尚未缓存" else "显示离线缓存"
+        }finally{busy=false}
     }
-    LaunchedEffect(source,archived) {cursor=null;rows=emptyList();cutoff=0;load()}
-    LaunchedEffect(initial) {if(initial!=null)open(initial)}
-    LaunchedEffect(snapshot.obj("inbox")) {if(!busy)load()}
-    DeskModalSheet(onDismissRequest=close,sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=24.dp,vertical=16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-            InboxSheetHeader(if(detail==null) "通知收件箱" else "通知详情",close,back=if(detail!=null) ({detail=null}) else null)
-            if(!supported) InboxHint("此功能需要升级服务器")
-            if(message.isNotEmpty())InboxHint(message)
-            if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
-            val selected=detail
-            if(selected!=null) {
-                LaunchedEffect(selected.text("id")) {
-                    if(selected.text("read_at","").isBlank()) {
-                        try {
-                            graph.readInbox(buildJsonObject {put("ids",JsonArray(listOf(JsonPrimitive(selected.text("id")))))})
-                            if(detail?.text("id")==selected.text("id")) detail=JsonObject(selected+("read_at" to JsonPrimitive("read")))
-                        } catch (cancel: kotlinx.coroutines.CancellationException) {throw cancel}
-                        catch (_:Exception) {message="已读状态同步失败，可手动重试"}
+    LaunchedEffect(initial){if(initial!=null)open(initial)}
+    fun leaveDetail(){detail=null;message="";refresh++}
+    val selected=detail
+    LaunchedEffect(selected?.text("id")){
+        if(selected!=null&&selected.text("read_at","").isBlank()){
+            try {
+                graph.readInbox(buildJsonObject {putJsonArray("ids"){add(selected.text("id"))}})
+                if(detail==selected)detail=JsonObject(selected+("read_at" to JsonPrimitive("read")))
+            }catch(cancel:CancellationException){throw cancel}
+            catch(_:Exception){message="已读状态同步失败，可重试"}
+        }
+    }
+    DeskModalSheet(onDismissRequest={if(detail!=null)leaveDetail() else close()},
+        sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
+        androidx.activity.compose.BackHandler(enabled=selected!=null&&!busy){leaveDetail()}
+        Column(Modifier.fillMaxWidth().fillMaxHeight(.87f).padding(horizontal=16.dp).padding(bottom=10.dp),
+            verticalArrangement=Arrangement.spacedBy(8.dp)) {
+            InboxSheetHeader(if(selected==null)"通知收件箱" else "通知详情",close,
+                back=if(selected==null)null else ::leaveDetail,busy=busy,
+                onManage=if(selected==null)onManage else null)
+            if(message.isNotEmpty()) InboxHint(message)
+            if(busy || (loading && page==null && selected==null))LinearProgressIndicator(Modifier.fillMaxWidth())
+            if(selected!=null){
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).fillMaxWidth(),
+                    verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                    Text(selected.text("title"),style=MaterialTheme.typography.titleMedium)
+                    InboxHint(selected.text("source_name")+" · "+date(selected.text("received_at"),zone))
+                    HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
+                    SelectionContainer {Text(selected.text("body",selected.text("summary")),style=MaterialTheme.typography.bodyLarge)}
+                }
+                if(selected.text("read_at","").isBlank()&&message.isNotBlank()) TextButton({
+                    scope.launch {runCatching {graph.readInbox(buildJsonObject {putJsonArray("ids"){add(selected.text("id"))}})}
+                        .onSuccess {leaveDetail()}.onFailure {message="请联网后重试"}}
+                }){Text("标为已读")}
+                if(info.text("archive_supported")=="true") {
+                    val move=selected.text("archived_at","").isBlank()
+                    DeskOutlinedButton({scope.launch {
+                        busy=true
+                        try{
+                            graph.inboxRequest("/api/inbox/archive","POST",buildJsonObject {
+                                putJsonArray("ids"){add(selected.text("id"))};put("archived",move)
+                            })
+                            val now=java.time.Instant.now().toString()
+                            graph.repo.cacheInbox(listOf(JsonObject(selected+mapOf(
+                                "archived_at" to (if(move)JsonPrimitive(now) else JsonNull),"read_at" to JsonPrimitive(now)))))
+                            graph.context.getSystemService(android.app.NotificationManager::class.java)
+                                .cancel("inbox:"+selected.text("id"),2)
+                            graph.requestSync()
+                            leaveDetail()
+                        }catch(cancel:CancellationException){throw cancel}
+                        catch(_:Exception){message="归档状态未确认，请联网后刷新"}
+                        finally{busy=false}
+                    }},Modifier.fillMaxWidth(),enabled=!busy){Text(if(move)"归档通知" else "移回收件箱")}
+                }
+            }else{
+                val data=page
+                val rows=data?.rows.orEmpty()
+                fun count(k:String,v:Int?):String=v?.toString()?:if(source.isEmpty())info.text(k,"—") else "—"
+                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    listOf("收件箱 "+count("inbox_count",data?.inbox),"已归档 "+count("archive_count",data?.archive)).forEachIndexed {i,title->
+                        DeskThemeChip(title,archived==(i==1),{
+                            if(archived!=(i==1)){archived=i==1;reset()}
+                        },Modifier.weight(1f),enabled=!busy)
                     }
                 }
-                Surface(shape=MaterialTheme.shapes.large,color=MaterialTheme.colorScheme.surfaceContainerLow,modifier=Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                        Text(selected.text("title"),style=MaterialTheme.typography.titleMedium)
-                        InboxHint("${selected.text("source_name")} · ${date(selected.text("received_at"),snapshot.text("timezone","Asia/Shanghai"))}")
-                        HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
-                        SelectionContainer {Text(selected.text("body",selected.text("summary")),style=MaterialTheme.typography.bodyLarge)}
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(7.dp)) {
+                    val filters=linkedMapOf("" to "全部来源",AGENT_INBOX to "MyAgent")
+                    sources.forEach {filters[it.text("id")]=it.text("name")}
+                    filters.forEach {(id,name)->FilterChip(source==id,{if(id!=source){source=id;reset()}},label={Text(name)},enabled=!busy)}
+                    if(sources.isEmpty())TextButton(onManage){Text("添加来源")}
+                }
+                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween){
+                    TextButton({reset()},enabled=!busy){Text(if(newItems)"查看新通知" else "刷新")}
+                    TextButton({scope.launch {
+                        busy=true
+                        try{
+                            graph.readInbox(buildJsonObject {putJsonArray("ids"){rows.forEach {add(it.text("id"))}}})
+                            refresh++
+                        }catch(cancel:CancellationException){throw cancel}
+                        catch(_:Exception){message="标记失败，请重试"}
+                        finally{busy=false}
+                    }},enabled=!busy&&!loading&&rows.any{it.text("read_at","").isBlank()}){Text("本页已读")}
+                }
+                LazyColumn(Modifier.weight(1f).fillMaxWidth(),state=list,verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                    if(data!=null&&rows.isEmpty())item {InboxHint(if(archived)"暂无归档通知" else "暂无通知")}
+                    items(rows,key={it.text("id")}){row->
+                        InboxMessageCard(row,zone) {scope.launch{open(row.text("id"))}}
                     }
                 }
-                if(selected.text("read_at","").isBlank()) DeskButton({scope.launch {graph.readInbox(buildJsonObject {put("ids",JsonArray(listOf(JsonPrimitive(selected.text("id")))))});detail=null;load()}},enabled=!busy,modifier=Modifier.fillMaxWidth()) {Text("标为已读")}
-                if(snapshot.obj("inbox").text("archive_supported")=="true") DeskOutlinedButton({scope.launch {
-                    busy=true
-                    try {
-                        graph.inboxRequest("/api/inbox/archive","POST",buildJsonObject {put("ids",JsonArray(listOf(JsonPrimitive(selected.text("id")))));put("archived",selected.text("archived_at","").isBlank())})
-                        graph.repo.cacheInbox(listOf(buildJsonObject {selected.forEach {(k,v)->put(k,v)};put("archived_at",if(selected.text("archived_at","").isBlank()) JsonPrimitive(java.time.Instant.now().toString()) else JsonNull);put("read_at",java.time.Instant.now().toString())}))
-                        graph.context.getSystemService(android.app.NotificationManager::class.java).cancel("inbox:${selected.text("id")}",2)
-                        detail=null
-                    } catch(error: Exception) {if(error is kotlinx.coroutines.CancellationException) throw error;message=error.message ?: "操作失败，请重试"}
-                    finally {busy=false}
-                    load()
-                }},enabled=!busy,modifier=Modifier.fillMaxWidth()) {Text(if(selected.text("archived_at","").isBlank()) "归档通知" else "移回收件箱")}
-            } else {
-                if(snapshot.obj("inbox").text("archive_supported")=="true") SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    listOf("收件箱","已归档").forEachIndexed {index,label->SegmentedButton(archived==(index==1),{archived=index==1},SegmentedButtonDefaults.itemShape(index,2),icon={}) {Text(label)}}
+                if(data!=null)PageControls(data.number,data.pages,busy || loading){n->
+                    requested=n
+                    if(n==1){anchor=null;newItems=false}
+                    scope.launch {list.scrollToItem(0)}
                 }
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    FilterChip(source.isEmpty(),{source=""},{Text("全部来源")})
-                    snapshot.obj("inbox").rows("sources").forEach {item->FilterChip(source==item.text("id"),{source=item.text("id")},{Text(item.text("name"))})}
-                }
-                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) {
-                    TextButton({scope.launch {load()}},enabled=supported&&!busy) {Text("刷新")}
-                    TextButton({scope.launch {graph.readInbox(buildJsonObject {put("through_seq",cutoff)});load()}},enabled=supported&&!busy&&rows.isNotEmpty()) {Text("当前列表已读")}
-                }
-                for(row in rows) {
-                    InboxMessageCard(row,snapshot.text("timezone","Asia/Shanghai")) {scope.launch {open(row.text("id"))}}
-                }
-                if(rows.isEmpty()&&!busy)InboxHint(if(archived) "暂无归档通知" else "暂无通知")
-                if(cursor!=null)TextButton({scope.launch {load(true)}},enabled=!busy) {Text("加载更早通知")}
-                InboxHint("已读状态将在联网后同步")
             }
-            Spacer(Modifier.height(8.dp))
         }
     }
 }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun NotificationSourcesSheet(graph: AppGraph,close: ()->Unit) {
     val scope=rememberCoroutineScope();val clipboard=LocalClipboardManager.current

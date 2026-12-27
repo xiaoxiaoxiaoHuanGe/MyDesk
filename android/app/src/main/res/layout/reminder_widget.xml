@@ -1,16 +1,21 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="match_parent" android:layout_height="match_parent">
+    android:id="@+id/paper_reminders" android:layout_width="match_parent" android:layout_height="match_parent">
     <ImageView android:id="@+id/rw_background" android:layout_width="match_parent" android:layout_height="match_parent"
-        android:importantForAccessibility="no" android:scaleType="fitXY" android:src="@drawable/widget_background"/>
-    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:paddingHorizontal="9dp"
-        android:paddingVertical="5dp" android:orientation="vertical">
-        <LinearLayout android:layout_width="match_parent" android:layout_height="30dp" android:gravity="center_vertical">
+        android:src="@drawable/paper_widget_edge" android:scaleType="fitXY" android:importantForAccessibility="no"/>
+    <include layout="@layout/paper_widget_paper"/>
+    <LinearLayout android:id="@+id/paper_reminder_body" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:orientation="vertical" android:paddingHorizontal="12dp" android:paddingVertical="5dp">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="32dp" android:gravity="center_vertical">
+            <ImageView android:id="@+id/paper_stamp" android:layout_width="24dp" android:layout_height="24dp"
+                android:src="@drawable/paper_widget_reminder_wide" android:importantForAccessibility="no" android:layout_marginEnd="4dp"/>
             <TextView android:id="@+id/rw_title" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent"
                 android:gravity="center_vertical" android:textSize="14sp" android:textStyle="bold" android:text="我的提醒"
-                android:textColor="#654A32" android:singleLine="true" android:ellipsize="end"/>
-            <TextView android:id="@+id/rw_add" android:layout_width="32dp" android:layout_height="match_parent"
-                android:gravity="center" android:text="+" android:textSize="23sp" android:contentDescription="新建提醒"/>
+                android:textColor="#8C432C" android:maxLines="1" android:ellipsize="end" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="9dp" android:autoSizeMaxTextSize="14sp" android:autoSizeStepGranularity="1sp"/>
+            <ImageView android:id="@+id/rw_add" android:layout_width="32dp" android:layout_height="match_parent"
+                android:padding="5dp" android:src="@drawable/paper_add" android:contentDescription="新建提醒"/>
         </LinearLayout>
+        <TextView android:id="@+id/paper_rule" android:layout_width="match_parent" android:layout_height="1dp"
+            android:importantForAccessibility="no" android:background="#DDD8CB"/>
         <LinearLayout android:id="@+id/rw_rows" android:layout_width="match_parent" android:layout_height="0dp"
             android:layout_weight="1" android:orientation="vertical"/>
     </LinearLayout>

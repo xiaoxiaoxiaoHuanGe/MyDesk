@@ -18,6 +18,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -59,7 +60,9 @@ internal fun workbenchFeed(snapshot:JsonObject): List<FeedEntry> {
     for (item in allMail.distinctBy(::mailSeenKey)) {
         feed.add(FeedEntry(FeedKind.MAIL,mailSeenKey(item),item.whenReceived("received_at"),listOf(item)))
     }
+    val activeNotices=snapshot.rows("attention").mapNotNull {it.text("notice_id","").takeIf(String::isNotBlank)}.toSet()
     for (row in snapshot.obj("inbox").rows("recent")) {
+        if(row.text("id") in activeNotices)continue
         feed.add(FeedEntry(FeedKind.NOTICE,"notice:"+row.text("id"),row.whenReceived("received_at"),listOf(row)))
     }
     val zone=runCatching { ZoneId.of(snapshot.text("timezone")) }.getOrDefault(ZoneId.systemDefault())
@@ -96,12 +99,8 @@ internal fun workbenchFeed(snapshot:JsonObject): List<FeedEntry> {
 @Composable internal fun messageSurface(): Color = deskPanelColor()
 
 @Composable internal fun FeedFilters(selected:String,select:(String)->Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-        for(label in listOf("全部","邮件","自动任务","通知")) {
-            DeskThemeChip(label,selected==label,{select(label)},
-                modifier=Modifier.weight(if(label=="自动任务") 1.5f else 1f))
-        }
-    }
+    if(isPrism()) PrismFilters(selected,select)
+    else if (isHarbor()) HarborFilters(selected,select) else PaperFilters(selected,select)
 }
 
 @Composable internal fun MailboxPicker(accounts:List<JsonObject>,active:String,onSelect:(String)->Unit) {
@@ -119,7 +118,8 @@ internal fun workbenchFeed(snapshot:JsonObject): List<FeedEntry> {
 }
 
 @Composable internal fun FeedCard(entry:FeedEntry,zone:String,read:Set<String>,onSeen:(List<String>)->Unit,
-    openMail:(JsonObject)->Unit,openInbox:(String)->Unit,openTask:(JsonObject)->Unit,openSteps:()->Unit) {
+    openMail:(JsonObject)->Unit,openInbox:(String)->Unit,openTask:(JsonObject)->Unit,openSteps:()->Unit,
+    first:Boolean=true,last:Boolean=true) {
     val row=entry.rows.first()
     val batch=entry.kind==FeedKind.CHECKINS
     val successful=entry.rows.count { it.text("status")=="success" }
@@ -154,20 +154,18 @@ internal fun workbenchFeed(snapshot:JsonObject): List<FeedEntry> {
         FeedKind.CHECKINS->""
         else->row.text("message","")
     }
-    val icon=when(entry.kind) {
-        FeedKind.MAIL->Icons.Default.Email
-        FeedKind.NOTICE->Icons.Default.Notifications
-        FeedKind.STEPS->Icons.Default.PlayArrow
-        else->if(failed>0) Icons.Default.Warning else Icons.Default.CheckCircle
-    }
     var expanded by rememberSaveable(entry.id) { mutableStateOf(false) }
     val colors=MaterialTheme.colorScheme
-    val tint=if(failed>0) colors.error else colors.primary
-    val shape=deskPanelShape()
+    val harbor=isHarbor()
+    val prism=isPrism()
+    val corner=when {prism->14.dp;harbor->19.dp;else->7.dp}
+    val top=if(first) corner else 0.dp
+    val bottom=if(last) corner else 0.dp
     Surface(
         modifier=Modifier.fillMaxWidth(),
-        shape=shape,color=deskPanelColor(),border=deskPanelBorder(),
-        shadowElevation=deskPanelElevation().dp
+        shape=RoundedCornerShape(top,top,bottom,bottom),
+        color=if(harbor || prism) deskPanelColor() else paperStock().page,
+        shadowElevation=if(harbor) deskPanelElevation().dp else 0.dp
     ) {
         Column {
             Row(Modifier.fillMaxWidth().clickable {
@@ -179,28 +177,12 @@ internal fun workbenchFeed(snapshot:JsonObject): List<FeedEntry> {
                     FeedKind.CHECKINS->expanded=!expanded
                     FeedKind.STEPS->openSteps()
                 }
-            }.padding(horizontal=15.dp,vertical=14.dp),verticalAlignment=Alignment.CenterVertically,
-                horizontalArrangement=Arrangement.spacedBy(11.dp)) {
-                Surface(shape=CircleShape,color=colors.tertiaryContainer,modifier=Modifier.size(34.dp)) {
-                    Box(contentAlignment=Alignment.Center){Icon(icon,null,tint=if(failed>0) colors.error else colors.onTertiaryContainer,modifier=Modifier.size(18.dp))}
-                }
-                Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
-                    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                        Text(source,style=MaterialTheme.typography.labelMedium,
-                            color=tint,maxLines=1,overflow=TextOverflow.Ellipsis,
-                            modifier=Modifier.weight(1f,fill=false))
-                        if(unread) Box(Modifier.size(6.dp).background(tint,CircleShape))
-                    }
-                    Text(title,style=MaterialTheme.typography.bodyLarge,
-                        fontWeight=if(unread) FontWeight.Bold else FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis)
-                    if(subtitle.isNotBlank() && subtitle!=title) Text(subtitle,style=MaterialTheme.typography.bodySmall,
-                        color=colors.onSurfaceVariant,maxLines=2,overflow=TextOverflow.Ellipsis)
-                }
-                Column(horizontalAlignment=Alignment.End,verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                    Text(date(entry.timestamp.toString(),zone),style=MaterialTheme.typography.labelSmall,color=colors.onSurfaceVariant)
-                    if(batch) Text(if(expanded) "收起" else "展开",style=MaterialTheme.typography.labelSmall,color=colors.primary)
-                    else Icon(Icons.AutoMirrored.Filled.ArrowForward,null,Modifier.size(17.dp),tint=colors.onSurfaceVariant)
-                }
+            }.padding(horizontal=if(harbor)15.dp else 12.dp,vertical=if(harbor)12.dp else 11.dp),
+                verticalAlignment=Alignment.Top,horizontalArrangement=Arrangement.spacedBy(11.dp)) {
+                val time=date(entry.timestamp.toString(),zone)
+                if(prism)PrismMessage(entry.kind,source,title,subtitle,time,unread,failed>0,expanded)
+                else if(harbor) HarborMessage(entry.kind,source,title,subtitle,time,unread,failed>0,expanded)
+                else PaperMessage(entry.kind,source,title,subtitle,time,unread,failed>0,expanded)
             }
             if(batch && expanded) {
                 HorizontalDivider(color=colors.outlineVariant)
@@ -210,8 +192,14 @@ internal fun workbenchFeed(snapshot:JsonObject): List<FeedEntry> {
                         Text(task.text("task_name")+" · "+taskStatus(task),style=MaterialTheme.typography.titleSmall)
                         Text(task.text("message",""),style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant)
                     }
-                    Icon(Icons.AutoMirrored.Filled.ArrowForward,null,tint=colors.onSurfaceVariant)
+                    if(harbor) Icon(painterResource(R.drawable.harbor_chevron),null,Modifier.size(15.dp),tint=colors.onSurfaceVariant)
+                    else Icon(painterResource(R.drawable.paper_chevron),null,Modifier.size(14.dp),tint=if(prism)colors.onSurfaceVariant else paperStock().muted)
                 }
+            }
+            if(!last) {
+                if(prism)HorizontalDivider(Modifier.padding(horizontal=12.dp),color=colors.outlineVariant)
+                else if(harbor) HorizontalDivider(Modifier.padding(start=60.dp,end=15.dp),color=colors.outlineVariant.copy(alpha=.6f))
+                else HorizontalDivider(Modifier.padding(start=54.dp,end=12.dp),color=paperStock().rule)
             }
         }
     }

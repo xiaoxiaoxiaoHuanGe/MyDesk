@@ -33,6 +33,9 @@ def active(w,q):
 
 async def inspect(w,item):
     key,ident,host,name=item
+    from .service_expectations import stored
+    if stored(w).get(key,{}).get('expected')=='stopped':
+        return '该服务应保持停止。意外启动仅告警，不建议重启。',None
     t,s=w.latest(host)
     stale=not t or w.now()-t>=210
     if host=='beijing':

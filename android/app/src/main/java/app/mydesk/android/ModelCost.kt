@@ -45,12 +45,10 @@ internal fun estimateLabel(row:JsonObject?):String {
     val selected=data.text("model","")
     val choices=data.rows("models")
     val provider=data.text("provider")
-    val cost=data["cost"] as? JsonObject
     if (choices.isEmpty()) return
     fun change(id:String,level:String) {
         request(buildJsonObject {put("op","tune");put("model",id);put("effort",level);put("provider",provider)})
     }
-    var showCost by remember {mutableStateOf(false)}
     FlowRow(horizontalArrangement=Arrangement.spacedBy(7.dp)){
         choices.forEach { item ->
             val id=item.text("id")
@@ -68,7 +66,13 @@ internal fun estimateLabel(row:JsonObject?):String {
             }
         }
     }
-    if (cost!=null) {
+    if(data["cost"]!=null)UsageSummary(data)
+}
+
+@Composable internal fun UsageSummary(data:JsonObject) {
+    val cost=data["cost"] as? JsonObject
+    var showCost by remember {mutableStateOf(false)}
+    if(cost!=null) {
         Surface(onClick={showCost=!showCost},shape=MaterialTheme.shapes.medium,color=MaterialTheme.colorScheme.surface){
             Column(Modifier.fillMaxWidth().padding(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
                 listOf("today" to "今日","month" to "本月").forEach { (key,label) ->

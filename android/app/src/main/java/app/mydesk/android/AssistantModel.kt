@@ -13,6 +13,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -43,11 +44,17 @@ internal data class AssistantLine(
     val effort: String = "",
     val voiceId: String = "",
     val voiceSeconds: Int = 0,
-    val waveform: String = ""
+    val waveform: String = "",
+    val timeline:List<RunEntry> = emptyList(),
+    val turn:String = "",
+    val limited:Boolean = false,
+    val archivedView:Boolean = false,
+    val providerSetup:JsonObject? = null
 )
 
 private fun JsonObject.assistantLine(key: String) = AssistantLine(
     user = text("role") == "user",
+    providerSetup = this["provider_setup"] as? JsonObject,
     text = text(key, ""),
     confirmation = text("confirm_id", ""),
     steps = text("steps") == "true",
@@ -64,7 +71,8 @@ private fun JsonObject.assistantLine(key: String) = AssistantLine(
     effort = text("effort",""),
     voiceId = text("voice_id",""),
     voiceSeconds = text("voice_seconds","").toIntOrNull() ?: 0,
-    waveform = text("waveform","")
+    waveform = text("waveform",""),
+    timeline=runEntries(), turn=text("request_id",""), limited=text("timeline_limited","")=="true"
 )
 
 private fun AppGraph.refreshAfterAssistantChange(session: MyDeskApi) {
@@ -104,6 +112,71 @@ internal class AssistantModel(
     val retry get() = failedRequest?.takeIf {
         "text" !in it || voiceDraft == draft || it.text("text") == draft.trim() && it["attachment"] == attachment
     }
+    private var defaults by mutableStateOf(JsonObject(emptyMap()))
+    val globalSettings get()=defaults
+    var pendingProvider by mutableStateOf<JsonObject?>(null)
+
+    suspend fun preferences(action:String,body:JsonObject):JsonObject {
+        check(active()) {"登录状态已更新"}
+        val value=call(action,body)
+        if(!active())throw CancellationException("登录状态已更新")
+        if(action=="engine"){
+            val existing=selection?:if(hasSession && engine.text("model","").isNotBlank())
+                buildJsonObject {for(k in listOf("provider","model","effort")) engine[k]?.let {put(k,it)}} else null
+            defaults=JsonObject(value-"active")
+            applyChoice(existing)
+        }else if(body.text("op")!="status") refresh()
+        return value
+    }
+    suspend fun reloadPreferences()=preferences("engine",buildJsonObject {put("op","status")})
+    private var selection:JsonObject?=null
+    var screenHint:JsonObject?=null
+    val scopedModels get()=defaults["conversation_models"] is JsonObject
+    val conversationKey get()=sessionId
+    private fun applyChoice(choice:JsonObject?) {
+        selection=choice
+        if(choice==null) {
+            if(defaults.isNotEmpty())engine=defaults
+            return
+        }
+        val provider=choice.text("provider")
+        val menu=defaults.obj("conversation_models")[provider] as? JsonArray
+        engine=JsonObject(defaults+choice+buildMap {
+            if(menu!=null)put("models",menu)
+            put("engine",JsonPrimitive(when(provider){
+                "openai"->"Codex"
+                "deepseek"->"DeepSeek"
+                else->defaults.rows("options").firstOrNull{it.text("id")==provider}?.text("name","其他厂商")?:"其他厂商"
+            }))
+        })
+    }
+
+    fun chooseConversation(provider:String,model:String,effort:String) {
+        if(busy || !scopedModels)return
+        val catalog=defaults.obj("conversation_models").rows(provider).firstOrNull {it.text("id")==model}
+        if(catalog==null || (catalog["efforts"] as? JsonArray).orEmpty().none{it.jsonPrimitive.content==effort} ||
+            defaults.rows("options").none {it.text("id")==provider && it.text("configured")=="true"}) {
+            error="模型或线路不可用，请在设置中检查连接"
+            return
+        }
+        if(provider!=engine.text("provider") && hasSession) {
+            val typed=draft
+            clear()
+            draft=typed
+        }
+        applyChoice(buildJsonObject {put("provider",provider);put("model",model);put("effort",effort)})
+        enginePanel=false
+        error=""
+    }
+
+    private fun historyLines(rows:List<JsonObject>):List<AssistantLine> = rows.flatMap {row->
+        val line=row.assistantLine("text").copy(archivedView=row.rows("timeline").isNotEmpty())
+        val additions=(row["amendments"] as? JsonArray).orEmpty().mapNotNull {
+            (it as? JsonPrimitive)?.content?.let {body->AssistantLine(true,body)}
+        }
+        additions+line
+    }
+
     private var sessionId = ""
         set(value) {
             if(field!=value || value.isEmpty()) pictures.clear()
@@ -117,9 +190,34 @@ internal class AssistantModel(
     var controlBusy by mutableStateOf(false)
         private set
     var attached = true
+    private var watchingTurn = false
+    var prismPhase by mutableStateOf(PrismPhase.Idle)
+        private set
+    var voicePeak by mutableStateOf(0)
+
+    // The navigation and the sheet share the same job. No background worker or second poller.
+    fun observeTurn(visible: Boolean) {
+        watchingTurn = visible
+        if(!visible)dismissFeedback(prismPhase)
+        if (visible && !attached && !busy && live != null) {
+            connectEngine()
+            attached = false
+        }
+    }
+
+    // Hold terminal feedback only while a Prism surface is actually observing.
+    // Its display duration belongs to the UI, not the voice / request job.
+    private fun indicate(phase: PrismPhase) {
+        prismPhase = if (phase.transient && !watchingTurn) PrismPhase.Idle else phase
+    }
+
+    fun dismissFeedback(expected:PrismPhase) {
+        if (expected.transient && prismPhase==expected) prismPhase=PrismPhase.Idle
+    }
+
     var enginePanel by mutableStateOf(false)
     private var useDsh = false
-    val supportsTasks get() = engine.text("engine") in setOf("Codex","DSH","DeepSeek")
+    val supportsTasks get() = scopedModels || engine.text("engine") in setOf("Codex","DSH","DeepSeek")
     val hasSession get() = sessionId.isNotBlank()
     private var job: Job? = null
     val busy get() = progress.isNotEmpty()
@@ -148,6 +246,8 @@ internal class AssistantModel(
                 throw cancel
             } catch (e: Exception) {
                 error = assistantError(e)
+                if (live != null) indicate(PrismPhase.Disconnected)
+                else if (prismPhase == PrismPhase.Gathering) indicate(PrismPhase.Failed)
             } finally {
                 progress = ""
             }
@@ -155,6 +255,8 @@ internal class AssistantModel(
     }
 
     fun clear() {
+        indicate(PrismPhase.Idle)
+        voicePeak = 0
         history = false
         sessionId = ""
         lines = emptyList()
@@ -163,7 +265,9 @@ internal class AssistantModel(
         failedRequest = null
         voiceDraft = null
         attachment = null
+        applyChoice(null)
         enginePanel = false
+        pendingProvider=null
         live = null
     }
 
@@ -181,19 +285,28 @@ internal class AssistantModel(
                 }
                 throw e
             }
-            engine = info
+            defaults = JsonObject(info-"active")
+            applyChoice(selection)
             val row = info["active"] as? JsonObject ?: live ?: return@run
             val id = row.text("session_id", "")
             if (id.isBlank()) return@run
-            val messages = call("history", buildJsonObject { put("session_id", id) }).rows("messages")
+            val historyData = call("history", buildJsonObject { put("session_id", id) })
+            val messages=historyData.rows("messages")
+            applyChoice(row["selection"] as? JsonObject ?: historyData["selection"] as? JsonObject)
             sessionId = id
             history = false
             if (info["active"] !is JsonObject) {
-                lines = messages.map { it.assistantLine("text") }
+                lines = historyLines(messages)
                 live = null
+                indicate(PrismPhase.Idle)
                 return@run
             }
-            follow(row, messages.map { it.assistantLine("text") } + row.assistantLine("text").copy(user=true))
+            val same=messages.any { it.text("request_id","")==row.text("request_id") }
+            if(same) { // A turn may finish between the engine and history reads.
+                lines=historyLines(messages)
+                live=null
+                indicate(PrismPhase.Idle)
+            } else follow(row,historyLines(messages)+row.assistantLine("text").copy(user=true,timeline=emptyList()))
         }
     }
 
@@ -202,6 +315,7 @@ internal class AssistantModel(
         val typed = draft
         clear()
         draft = typed
+        defaults = result
         engine = result
     }
 
@@ -232,6 +346,7 @@ internal class AssistantModel(
             error="审批内容已更新，请重新核对"
             return
         }
+        if(action=="amend" && looksLikeCredential(supplement)){error="请勿在补充指令中发送密钥";return}
         if (controlBusy) return
         controlBusy = true
         viewModelScope.launch {
@@ -258,6 +373,7 @@ internal class AssistantModel(
         var data=first
         var failures=0
         sessionId=data.text("session_id")
+        val entries=TurnProgress()
         val target=buildJsonObject {put("request_id",first.text("request_id"))}
         while (active()) {
             val state=data.text("state")
@@ -268,25 +384,37 @@ internal class AssistantModel(
             val pending=state in listOf("running","queued","approval")
             val currentBase = if (base.lastOrNull()?.voiceId?.isNotBlank() == true && data.text("voice_id","") == base.last().voiceId)
                 base.dropLast(1) + base.last().copy(text=data.text("text","")) else base
-            lines=currentBase + updates + if (message.isBlank() || state=="approval" ||
-                (pending && (message.contains("以下为完整 Bash 程序") || data.text("approval_id","").isNotBlank())))
-                emptyList() else listOf(data.assistantLine("reply"))
+            val silent = state=="done" && data.text("outcome","")=="silent"
+            val approval=state=="approval" || (pending &&
+                (message.contains("以下为完整 Bash 程序") || data.text("approval_id","").isNotBlank()))
+            val public=if(approval)"" else message
+            val timeline=entries.accept(data,public,pending)
+            val reply=data.assistantLine("reply").copy(text=public,timeline=timeline)
+            lines=currentBase + updates + if(!silent && public.isBlank() && timeline.isEmpty() && reply.images.isEmpty())
+                emptyList() else listOf(reply)
             live=if (pending) data else null
+            indicate(data.turnPhase())
             if (!pending) {
-                (data["cost"] as? JsonObject)?.let { engine=JsonObject(engine+("cost" to it)) }
+                (data["cost"] as? JsonObject)?.let { defaults=JsonObject(defaults+("cost" to it)) }
+                applyChoice(data["selection"] as? JsonObject ?: selection)
+                if(state=="done" && reply.providerSetup!=null)pendingProvider=reply.providerSetup
                 if (data.text("changed")=="true") refresh()
                 return
             }
             // A running task may have no status text between streamed updates.
             progress=data.text("progress","").ifBlank { "正在处理" }
-            if (!attached) return
-            delay(if (state=="approval") 1200 else 550)
+            if (!attached && !watchingTurn) return
+            delay(when { !attached -> 1800L; state=="approval" -> 1200L; else -> 550L })
+            if (!attached && !watchingTurn) return
             try {
-                data=call("progress",target)
+                val frame=call("progress",target)
+                check(frame.text("request_id")==first.text("request_id") && frame.text("session_id")==sessionId)
+                data=frame
                 failures=0
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (e: Exception) {
+                indicate(PrismPhase.Disconnected)
                 if (++failures>=4) {
                     error="连接中断，任务可能仍在运行。请重新连接查看。"
                     return
@@ -329,11 +457,13 @@ internal class AssistantModel(
         check(data.text("session_id", "") == id)
         clear()
         sessionId = id
-        lines = data.rows("messages").map { it.assistantLine("text") }
+        applyChoice(data["selection"] as? JsonObject)
+        lines = historyLines(data.rows("messages"))
     }
 
     fun send(ip: String) {
         if (busy || draft.isBlank()) return
+        if(looksLikeCredential(draft)){error="请到模型厂商与代理中安全填写密钥，不要发送到对话。";return}
         if (draft.trim().length > 2000) {
             error = "每条消息最多 2000 个字符"
             return
@@ -362,6 +492,11 @@ internal class AssistantModel(
         val payload = if (streaming && "provider" !in request) buildJsonObject {
             request.forEach { (k,v) -> put(k,v) }
             put("provider",engine.text("provider"))
+            if(scopedModels) selection?.let {
+                put("conversation_model",it.text("model"))
+                put("conversation_effort",it.text("effort"))
+            }
+            screenHint?.let {put("screen",it)}
             if (!keepDraft) attachment?.let { put("attachment",it) }
         } else request
         val question = request.text("text", if (request.text("replace") == "true") "替换为新计划" else "保留原计划")
@@ -373,6 +508,7 @@ internal class AssistantModel(
         val filename = (payload["attachment"] as? JsonObject)?.text("name", "")
         lines = previous + if (voice) AssistantLine(true, "", voiceId=request.text("request_id"), voiceSeconds=request.text("voice_seconds").toInt(), waveform=request.text("waveform","")) else AssistantLine(true, if (filename.isNullOrBlank()) question else "$question\n📎 $filename")
 
+        indicate(PrismPhase.Gathering)
         val response = try {
             call(if (streaming) "start" else "chat", payload).also {
                 check(it.text("session_id", "").isNotEmpty() && (if (streaming) it.text("request_id","").isNotBlank()
@@ -396,6 +532,7 @@ internal class AssistantModel(
             return
         }
         lines = lines + response.assistantLine("reply")
+        indicate(if(response.text("confirm_id","").isNotEmpty()) PrismPhase.Approval else PrismPhase.Complete)
         if (response.text("changed") == "true") refresh()
     }
 

@@ -9,7 +9,6 @@ import sqlite3
 import re
 from contextlib import suppress
 from pathlib import Path
-from urllib.parse import urlencode
 
 from aiohttp import ClientSession, web
 
@@ -28,7 +27,6 @@ from .mobile import Mobile,MobileConflict,DeviceRemoved
 from .fcm import Fcm
 from .native_notifications import NativeNotifications
 from .backup import Backups, selected, MAX_FILE_BYTES
-from .qr_login import browser_label,qr_image
 
 STATE=web.AppKey('mydesk',dict)
 COOKIE='mydesk_session'
@@ -72,7 +70,6 @@ def create_app(directory, scheduling=True, trusted_proxies=()):
     sockets={}
     link=directory/'myagent-link'
     failures={}
-    qr_attempts={}
 
     @web.middleware
     async def guard(request,handler):
@@ -85,10 +82,9 @@ def create_app(directory, scheduling=True, trusted_proxies=()):
             if (request.method not in ('GET','HEAD') or request.path=='/api/ws') and origin and origin!=str(request.url.origin()):
                 raise web.HTTPForbidden(text='请求来源无效')
             incoming=request.method=='POST' and re.fullmatch(r'/api/incoming/feishu/[a-f0-9]{32}/[a-f0-9]{64}',request.path) is not None
-            qr_public=(request.path=='/api/qr-login' and request.method=='POST') or (request.method=='GET' and re.fullmatch(r'/api/qr-login/[a-f0-9]{32}',request.path))
             agent_machine=(request.method=='POST' and request.path in ('/api/agent/enroll','/api/agent/report','/api/myagent/node','/api/myagent/github')) or (
                 request.method=='GET' and request.path in ('/api/agent/install.sh','/api/myagent/health'))
-            private=request.path.startswith('/api/') and not qr_public and request.path not in ('/api/login','/api/notification-action') and not request.path.startswith('/api/webhook/') and not incoming and not agent_machine
+            private=request.path.startswith('/api/') and request.path not in ('/api/login','/api/notification-action') and not request.path.startswith('/api/webhook/') and not incoming and not agent_machine
             if private:
                 session=await asyncio.to_thread(auth.session,request.cookies.get(COOKIE))
                 if not session:
@@ -156,46 +152,6 @@ def create_app(directory, scheduling=True, trusted_proxies=()):
         response.set_cookie(COOKIE,token,httponly=True,secure=request.secure,samesite='Strict',max_age=None if persistent else 7*86400,path='/')
         return response
 
-    async def qr_start(request):
-        peer=request.remote or 'unknown'
-        now=time.monotonic()
-        attempts=[value for value in qr_attempts.get(peer,[]) if now-value<60]
-        if len(attempts)>=10:
-            raise web.HTTPTooManyRequests(text='二维码刷新过于频繁，请稍后重试')
-        if len(qr_attempts)>=2048:qr_attempts.clear()
-        qr_attempts[peer]=attempts+[now]
-        identifier,token,browser_secret=await asyncio.to_thread(auth.start_qr,browser_label(request.headers.get('User-Agent','')))
-        uri='mydesk://login?'+urlencode({'server':str(request.url.origin()),'id':identifier,'token':token})
-        response=web.json_response({'id':identifier,'uri':uri,'image':await asyncio.to_thread(qr_image,uri),'expires_in':120})
-        response.set_cookie('mydesk_qr_'+identifier,browser_secret,httponly=True,secure=request.secure,samesite='Strict',max_age=120,path='/api/qr-login')
-        return response
-
-    async def qr_poll(request):
-        identifier=request.match_info['identifier']
-        cookie='mydesk_qr_'+identifier
-        try:status,result=await asyncio.to_thread(auth.poll_qr,identifier,request.cookies.get(cookie))
-        except PermissionError as exc:raise web.HTTPForbidden(text=str(exc)) from None
-        data={'status':status}
-        if result:data.update(username=result[0],csrf=result[2])
-        response=web.json_response(data)
-        if result:
-            response.set_cookie(COOKIE,result[1],httponly=True,secure=request.secure,samesite='Strict',max_age=7*86400,path='/')
-        if status in ('approved','expired','rejected','used'):
-            response.del_cookie(cookie,path='/api/qr-login')
-        return response
-
-    async def qr_authorize(request):
-        if request['session']['expires'] is not None:
-            raise web.HTTPForbidden(text='请使用已登录的 MyDesk App 扫码')
-        data=await request.json()
-        try:
-            if request.path.endswith('/preview'):
-                return web.json_response(await asyncio.to_thread(auth.preview_qr,data.get('id'),data.get('token'),request['session']))
-            confirmed=await asyncio.to_thread(auth.confirm_qr,data.get('id'),data.get('token'),request['session'],data.get('approve'))
-        except ValueError as exc:raise web.HTTPBadRequest(text=str(exc)) from None
-        if not confirmed:raise web.HTTPConflict(text='请先扫描并查看待登录电脑')
-        return web.json_response({'confirmed':True})
-
     async def notification_sources(request):
         inbox=(await runtime()).inbox
         if request.method=='GET':
@@ -219,7 +175,9 @@ def create_app(directory, scheduling=True, trusted_proxies=()):
     async def inbox_page(request):
         query=request.query
         if query.get("archived","false") not in ("true","false"):raise ValueError("归档筛选无效")
-        result=await asyncio.to_thread((await runtime()).inbox.page,int(query.get('limit','50')),int(query['before']) if 'before' in query else None,query.get('source_id'),now_utc(),archived=query.get('archived','false')=='true')
+        result=await asyncio.to_thread((await runtime()).inbox.page,int(query.get('limit','50')),int(query['before']) if 'before' in query else None,query.get('source_id'),now_utc(),archived=query.get('archived','false')=='true',
+                                       page=int(query['page']) if 'page' in query else None,
+                                       anchor=int(query['anchor']) if 'anchor' in query else None)
         return web.json_response(result)
 
     async def inbox_detail(request):
@@ -227,7 +185,8 @@ def create_app(directory, scheduling=True, trusted_proxies=()):
 
     async def mail_detail(request):
         try:
-            return web.json_response(await (await runtime()).mail_detail(request.match_info['account'],request.match_info['uid']))
+            return web.json_response(await (await runtime()).mail_detail(request.match_info['account'],request.match_info['uid'],
+                                                              request.query.get('validity')),headers={'Cache-Control':'no-store'})
         except LookupError as error:
             raise web.HTTPNotFound(text=str(error)) from None
         except Exception:
@@ -649,10 +608,6 @@ def create_app(directory, scheduling=True, trusted_proxies=()):
     app.router.add_post('/api/agent/report',agent_endpoint)
     app.router.add_get('/health',health)
     app.router.add_post('/api/login',login)
-    app.router.add_post('/api/qr-login',qr_start)
-    app.router.add_post('/api/qr-login/preview',qr_authorize)
-    app.router.add_post('/api/qr-login/confirm',qr_authorize)
-    app.router.add_get('/api/qr-login/{identifier:[a-f0-9]{32}}',qr_poll)
     app.router.add_get('/api/session',session)
     app.router.add_get('/api/notification-sources',notification_sources)
     app.router.add_post('/api/notification-sources',notification_sources)

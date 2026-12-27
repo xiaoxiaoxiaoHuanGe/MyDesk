@@ -1,13 +1,12 @@
 """Login contracts use disposable accounts, browsers and databases."""
-import asyncio
 import json
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from urllib.parse import urlparse, parse_qs
+from uuid import uuid4
 
-from aiohttp import CookieJar, ClientSession
+from aiohttp import CookieJar
 from aiohttp.test_utils import TestClient, TestServer
 from mydesk.app import create_app, STATE
 
@@ -37,25 +36,6 @@ class QrLoginTests(unittest.IsolatedAsyncioTestCase):
         response = await self.phone.post('/api/mobile/devices', headers=self.headers,
             json={'id':'a'*32, 'name':'测试手机', 'local_alarm':True})
         self.assertEqual(response.status, 200)
-
-    async def start_qr(self):
-        response = await self.browser.post('/api/qr-login', headers={'User-Agent':'Mozilla/5.0 (Windows NT 10.0) Chrome/130.0'})
-        self.assertEqual(response.status, 200)
-        data = await response.json()
-        self.assertTrue(data['image'].startswith('data:image/svg+xml;base64,'))
-        parts = parse_qs(urlparse(data['uri']).query)
-        self.scan = {'id':parts['id'][0], 'token':parts['token'][0]}
-        return data
-
-    async def preview(self):
-        return await self.phone.post('/api/qr-login/preview', headers=self.headers, json=self.scan)
-
-    async def confirm(self, approve=True):
-        return await self.phone.post('/api/qr-login/confirm', headers=self.headers,
-            json={**self.scan, 'approve':approve})
-
-    async def poll(self):
-        return await self.browser.get('/api/qr-login/'+self.scan['id'])
 
     async def test_app_session_has_no_time_expiry_and_web_still_expires(self):
         await self.login_phone()
@@ -92,62 +72,18 @@ class QrLoginTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNotNone(reopened.session(self.token))
             self.assertTrue(reopened.session_active(reopened.session(self.token)['id']))
 
-    async def test_qr_requires_preview_and_explicit_confirmation_then_only_browser_can_redeem(self):
+    async def test_obsolete_qr_endpoints_are_unavailable_even_to_an_authorized_session(self):
         await self.login_phone()
-        await self.start_qr()
-        self.assertEqual((await (await self.poll()).json())['status'], 'waiting')
-        self.assertEqual((await self.confirm()).status, 409)
-        response = await self.preview()
-        self.assertEqual(response.status, 200)
-        self.assertEqual((await response.json())['browser'], 'Windows · Chrome')
-        self.assertEqual((await (await self.poll()).json())['status'], 'scanned')
-        self.assertEqual((await self.browser.get('/api/session')).status, 401)
-        self.assertEqual((await self.confirm()).status, 200)
-        other = ClientSession(cookie_jar=CookieJar(unsafe=True))
-        try:
-            self.assertEqual((await other.get(self.browser.make_url('/api/qr-login/'+self.scan['id']))).status, 403)
-        finally:
-            await other.close()
-        result = await self.poll()
-        self.assertEqual((await result.json())['status'], 'approved')
-        self.assertEqual(result.cookies['mydesk_session']['max-age'], str(7*86400))
-        self.assertEqual((await self.browser.get('/api/session')).status, 200)
-        self.assertEqual((await self.confirm()).status, 400)
+        for sub in ('','/preview','/confirm'):
+            response=await self.phone.post('/api/qr-login'+sub,headers=self.headers,json={})
+            self.assertEqual(response.status,404)
+        self.assertEqual((await self.phone.get('/api/qr-login/'+'a'*32)).status,404)
+        self.assertIsNotNone(self.app[STATE]['auth'].session(self.token))
 
-    async def test_rejected_expired_and_wrong_scan_tokens_cannot_login(self):
+    async def test_logout_and_device_revocation_invalidate_app(self):
         await self.login_phone()
-        await self.start_qr()
-        response = await self.phone.post('/api/qr-login/preview', headers=self.headers,
-            json={**self.scan, 'token':'wrong'})
-        self.assertEqual(response.status, 400)
-        self.assertEqual((await self.preview()).status, 200)
-        self.assertEqual((await self.confirm(False)).status, 200)
-        self.assertEqual((await (await self.poll()).json())['status'], 'rejected')
-        self.assertEqual((await self.browser.get('/api/session')).status, 401)
-        await self.start_qr()
-        with self.app[STATE]['auth'].connect() as db:
-            db.execute('UPDATE qr_logins SET expires=0')
-        self.assertEqual((await self.preview()).status, 400)
-        self.assertEqual((await (await self.poll()).json())['status'], 'expired')
-
-    async def test_preview_requires_app_session_and_csrf(self):
-        await self.start_qr()
-        self.assertEqual((await self.phone.post('/api/qr-login/preview', json=self.scan)).status, 401)
-        await self.login_phone()
-        self.assertEqual((await self.phone.post('/api/qr-login/preview', json=self.scan)).status, 403)
-        response = await self.browser.post('/api/login', json=self.access)
-        csrf = (await response.json())['csrf']
-        self.assertEqual((await self.browser.post('/api/qr-login/preview',
-            headers={'X-MyDesk-CSRF':csrf}, json=self.scan)).status, 403)
-
-    async def test_logout_and_device_revocation_invalidate_app_and_pending_approval(self):
-        await self.login_phone()
-        await self.start_qr()
-        await self.preview()
-        await self.confirm()
         await self.phone.post('/api/logout', headers=self.headers)
         self.assertIsNone(self.app[STATE]['auth'].session(self.token))
-        self.assertEqual((await (await self.poll()).json())['status'], 'expired')
         await self.login_phone()
         response = await self.browser.post('/api/login', json=self.access)
         csrf = (await response.json())['csrf']
@@ -155,28 +91,9 @@ class QrLoginTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status, 200)
         self.assertIsNone(self.app[STATE]['auth'].session(self.token))
 
-    async def test_password_change_revokes_permanent_session_and_pending_qr(self):
+    async def test_password_change_revokes_permanent_session(self):
         await self.login_phone()
-        await self.start_qr()
-        await self.preview()
-        await self.confirm()
         response = await self.phone.post('/api/password', headers=self.headers,
-            json={'current_password':self.access['password'], 'new_password':'new-test-password-123'})
+            json={'current_password':self.access['password'], 'new_password':uuid4().hex})
         self.assertEqual(response.status, 200)
         self.assertIsNone(self.app[STATE]['auth'].session(self.token))
-        self.assertEqual((await (await self.poll()).json())['status'], 'expired')
-
-    async def test_qr_origin_guard_and_creation_rate_limit(self):
-        response = await self.browser.post('/api/qr-login', headers={'Origin':'https://other.example'})
-        self.assertEqual(response.status, 403)
-        for _ in range(10):
-            self.assertEqual((await self.browser.post('/api/qr-login')).status, 200)
-        self.assertEqual((await self.browser.post('/api/qr-login')).status, 429)
-
-    async def test_simultaneous_browser_poll_consumes_approval_once(self):
-        await self.login_phone()
-        await self.start_qr()
-        await self.preview()
-        await self.confirm()
-        replies = await asyncio.gather(self.poll(), self.poll())
-        self.assertEqual(sum('mydesk_session' in response.cookies for response in replies), 1)

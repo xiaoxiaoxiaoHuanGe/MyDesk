@@ -23,7 +23,9 @@ def build(output):
         relative=path.relative_to(android)
         if not path.is_file() or any(part in {'.gradle','.kotlin','.local','build'} for part in relative.parts):continue
         if path.name in {'local.properties','google-services.json','mydesk_local_ca.crt'}:continue
-        if path.suffix in {'.kt','.kts','.xml','.md','.properties','.pro','.png'} or relative.as_posix() in {'gradlew','gradlew.bat','gradle/wrapper/gradle-wrapper.jar'}:
+        theme_art = any(relative.match(f'app/src/main/res/drawable-nodpi/{theme}_*.webp')
+                        for theme in ('harbor', 'paper', 'prism'))
+        if theme_art or path.suffix in {'.kt','.kts','.xml','.md','.properties','.pro','.png'} or relative.as_posix() in {'gradlew','gradlew.bat','gradle/wrapper/gradle-wrapper.jar'}:
             files.append(path)
     with zipfile.ZipFile(output,'w',compression=zipfile.ZIP_DEFLATED) as archive:
         for file in sorted(files):

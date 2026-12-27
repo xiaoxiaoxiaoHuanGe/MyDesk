@@ -1,0 +1,50 @@
+<merge xmlns:android="http://schemas.android.com/apk/res/android">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+        android:orientation="horizontal" android:gravity="center_vertical">
+        <ImageView android:id="@+id/paper_station_0" android:layout_width="19dp" android:layout_height="match_parent"
+            android:layout_marginEnd="4dp" android:scaleType="fitCenter" android:importantForAccessibility="no"
+            android:src="@drawable/paper_df_tech"/>
+        <TextView android:id="@+id/df_0" android:layout_width="0dp" android:layout_height="match_parent"
+            android:layout_weight="1" android:gravity="center_vertical" android:ellipsize="end" android:maxLines="1"
+            android:textColor="#2B302F" android:textSize="12sp" android:includeFontPadding="false"/>
+        <TextView android:id="@+id/paper_profit_0" android:layout_height="match_parent" android:layout_width="wrap_content"
+            android:layout_marginStart="4dp" android:textStyle="bold" android:gravity="center_vertical" android:textSize="12sp"
+            android:fontFeatureSettings="tnum" android:includeFontPadding="false" android:singleLine="true"/>
+    </LinearLayout>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+        android:orientation="horizontal" android:gravity="center_vertical">
+        <ImageView android:id="@+id/paper_station_1" android:layout_width="19dp" android:layout_height="match_parent"
+            android:layout_marginEnd="4dp" android:scaleType="fitCenter" android:importantForAccessibility="no"
+            android:src="@drawable/paper_df_bench"/>
+        <TextView android:id="@+id/df_1" android:layout_width="0dp" android:layout_height="match_parent"
+            android:layout_weight="1" android:gravity="center_vertical" android:ellipsize="end" android:maxLines="1"
+            android:textColor="#2B302F" android:textSize="12sp" android:includeFontPadding="false"/>
+        <TextView android:id="@+id/paper_profit_1" android:layout_height="match_parent" android:layout_width="wrap_content"
+            android:layout_marginStart="4dp" android:textStyle="bold" android:gravity="center_vertical" android:textSize="12sp"
+            android:fontFeatureSettings="tnum" android:includeFontPadding="false" android:singleLine="true"/>
+    </LinearLayout>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+        android:orientation="horizontal" android:gravity="center_vertical">
+        <ImageView android:id="@+id/paper_station_2" android:layout_width="19dp" android:layout_height="match_parent"
+            android:layout_marginEnd="4dp" android:scaleType="fitCenter" android:importantForAccessibility="no"
+            android:src="@drawable/paper_df_med"/>
+        <TextView android:id="@+id/df_2" android:layout_width="0dp" android:layout_height="match_parent"
+            android:layout_weight="1" android:gravity="center_vertical" android:ellipsize="end" android:maxLines="1"
+            android:textColor="#2B302F" android:textSize="12sp" android:includeFontPadding="false"/>
+        <TextView android:id="@+id/paper_profit_2" android:layout_height="match_parent" android:layout_width="wrap_content"
+            android:layout_marginStart="4dp" android:textStyle="bold" android:gravity="center_vertical" android:textSize="12sp"
+            android:fontFeatureSettings="tnum" android:includeFontPadding="false" android:singleLine="true"/>
+    </LinearLayout>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+        android:orientation="horizontal" android:gravity="center_vertical">
+        <ImageView android:id="@+id/paper_station_3" android:layout_width="19dp" android:layout_height="match_parent"
+            android:layout_marginEnd="4dp" android:scaleType="fitCenter" android:importantForAccessibility="no"
+            android:src="@drawable/paper_df_armor"/>
+        <TextView android:id="@+id/df_3" android:layout_width="0dp" android:layout_height="match_parent"
+            android:layout_weight="1" android:gravity="center_vertical" android:ellipsize="end" android:maxLines="1"
+            android:textColor="#2B302F" android:textSize="12sp" android:includeFontPadding="false"/>
+        <TextView android:id="@+id/paper_profit_3" android:layout_height="match_parent" android:layout_width="wrap_content"
+            android:layout_marginStart="4dp" android:textStyle="bold" android:gravity="center_vertical" android:textSize="12sp"
+            android:fontFeatureSettings="tnum" android:includeFontPadding="false" android:singleLine="true"/>
+    </LinearLayout>
+</merge>

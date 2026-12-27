@@ -78,6 +78,9 @@ def routine(w,name,p,text):
     if w.get('mode','managed')!='managed' or w.cfg['paused'] or (w.path/'PAUSE').exists():return False
     if re.search(r'仅咨询|先问我|等我确认|不要执行|只是问|先别执行|只看|先不执行|不要操作|假设|举例|是否支持|请先确认|审批后|只分析',text):return False
     if re.search('不要保存|只想了解|先不改|不需要修改|不要修改|不需要执行|如何设置|怎么设置|只是举例',text):return False
+    if name=='service_expectation':
+        from .service_expectations import auto_allowed
+        return auto_allowed(p,text)
     if name=='alert_policy':
         if p.get('level')=='all':return bool(re.search('全部通知|所有.*通知|恢复所有|都通知我|接收全部',text))
         return bool(re.search('通知|推送|打扰|小问题|重要异常',text))

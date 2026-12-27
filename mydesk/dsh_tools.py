@@ -14,7 +14,7 @@ GROUPS={
     'projects':('项目与任意生产脚本审批','host_script deployment managed_projects read_project patch_project project_change project'),
     'workflow':('自动任务、签到与误报核验','tasks workflow_evidence learn_result project events'),
     'personal':('日程、持续提醒至完成、微信步数进度','reminders change_reminder follow_reminder steps'),
-    'settings':('长期记忆、通知偏好、环境、条件自动化','remember_preference alert_policy automation_rule preferences'),
+    'settings':('长期记忆、服务预期状态、通知偏好、环境、条件自动化','remember_preference alert_policy assistant_limits provider_setup automation_rule preferences service_expectation complete_silently'),
     'images':('GPT Image 2.6 生成与编辑','image_request'),
     'messages':('邮件与手机通知','mail inbox'),
     'network':('站点、网络、线路、手机 IP 和联网搜索','network hosts routes ip web_search'),
@@ -77,6 +77,8 @@ class TaskTools:
         self.letters=[]
         self.automatic=automatic
         self.plan4=None
+        self.silent_check=None
+        self.visible_check=None
         self.seen_calls=set()
         self.outcome=None
         self.dns_change=None
@@ -180,10 +182,21 @@ class TaskTools:
             size=choice('auto','1024x1024','1536x1024','1024x1536','2560x1440','1440x2560'),quality=choice('auto','low','medium','high'),
             model=choice('flare','sunburst'),n={'type':'integer','minimum':1,'maximum':4}))
         if not attachment:
+            target=dict(host=choice(*watch.tokens),kind=choice('docker','systemd'),name={'type':'string','maxLength':120})
+            self.schemas.extend([
+                tool('service_expectation','为一个已监控的服务或容器保存长期预期状态。stopped 只在意外启动时告警并关闭自动重启，running 在确认异常时告警，default 撤销。仅改监控，不启停。先核对主机、类型和完整名称。',
+                     ('host','kind','name','expected'),expected=choice('stopped','running','default'),**target),
+                tool('complete_silently','用户明确只在异常时通知：以最新采样核实单个服务满足指定条件后静默完成，保留执行记录。不保存长期规则。没有通过时必须说明异常。',
+                     ('host','kind','name','expected'),expected=choice('stopped','running'),**target)])
             self.schemas.extend([
                 tool('follow_reminder','设置已有提醒从首次到点起每 N 分钟重复至完成，0 停止。标题留空沿用本对话上一条。',('minutes',),title={'type':'string'},minutes={'type':'integer','maximum':1440}),
                 tool('remember_preference','针对明确长期偏好提取简短记忆，须确认，不能存凭据。',('text',),text={'type':'string','maxLength':240}),
                 tool('alert_policy','永久修改主动推送级别。important 只推重要异常，all 接收日常动态。',('level',),level=choice('important','all')),
+                tool('assistant_limits','修改静默时段或模型调用上限。quiet 用 start、end 表示 HH:MM，两者相同关闭静默。budget 为每日上限，today 为今日总上限，extra 为今天追加的次数。查询用 preferences。',('action',),
+                     action=choice('quiet','budget','today','extra'),start={'type':'string','maxLength':5},
+                     end={'type':'string','maxLength':5},value={'type':'integer','minimum':1,'maximum':10000}),
+                tool('provider_setup','准备手机上的添加厂商卡，域名只能来自用户本轮的明确输入。不要请求任何密钥。',(),
+                     name={'type':'string','maxLength':32},base_url={'type':'string','maxLength':256}),
                 tool('automation_rule','创建长期监控条件，满足后通知一次，解除后自动重新布防。task、site 用完整名称，mail 匹配未读邮件。',('kind',),
                      kind=choice('disk','ram','cpu','site','task','mail'),host=choice('beijing','la'),target={'type':'string','maxLength':90},
                      threshold={'type':'integer','minimum':1,'maximum':100},samples={'type':'integer','minimum':1,'maximum':30},minutes={'type':'integer','maximum':1440})])
@@ -193,6 +206,9 @@ class TaskTools:
         self.enabled={'use_tools','server_assets','skill','overview','report'}
         self.schemas.append(tool('delta_board','三角洲行动制造推荐、四台收益、地图每日密码（包括大坝密码）。按用户等级使用 selected，总利润 total 与每小时 hour 分开。按来源 at 报时间，stale 为真必须明确说是旧数据，过期密码不可当今日密码。仅推荐榜。'))
         self.enabled.add('delta_board')
+        self.enabled.update(available & {'service_expectation','complete_silently'})
+        if 'host' in self.groups:
+            self.groups['host'].update(self.enabled & {'service_expectation','complete_silently'})
         if 'host_script' in available:self.enabled.add('host_script')
 
     def model_tools(self,tools):
@@ -213,8 +229,10 @@ class TaskTools:
                 or bool(re.search('邮件|邮箱|通知|收件箱|文件|截图|图片|网站|根据|搜索|然后|如果',self.q)))
 
     def label(self,name):
+        if name=='service_expectation':return '核对服务预期状态'
+        if name=='complete_silently':return '核实静默条件'
         if name=='delta_board':return '查询三角洲制造与每日密码'
-        labels={'preferences':'查看偏好','follow_reminder':'设置持续提醒','automation_rule':'准备条件任务','remember_preference':'提取偏好','alert_policy':'调整通知策略','image_request':'准备图片请求'}
+        labels={'preferences':'查看偏好','assistant_limits':'调整静默时间或调用上限','provider_setup':'准备连接卡片','follow_reminder':'设置持续提醒','automation_rule':'准备条件任务','remember_preference':'提取偏好','alert_policy':'调整通知策略','image_request':'准备图片请求'}
         if name in labels:return labels[name]
         if name=='server_assets':return '核对域名与服务器地址'
         if name=='use_tools':return '选用工具'
@@ -242,7 +260,7 @@ class TaskTools:
         result=[]
         for row in self.w.hosts():
             if host not in ('all',row['id']):continue
-            ts,s=self.w.latest(row['id'])
+            ts,s=self.w.evaluated(row['id'])
             fields=dict(name=row['name'],status=row['status'],sample_time=stamp(ts) if ts else '未上报')
             if not ts:
                 result.append(fields)
@@ -259,7 +277,7 @@ class TaskTools:
             elif view in ('services','logs'):
                 rows=[r for r in s.get('services',[]) if params.get('contains','').lower() in r['name'].lower()]
                 if view=='logs':rows=[r for r in rows if r.get('errors') is not None]
-                fields['items']=project(rows,('name','kind','version','status','errors','state','cpu','memory_bytes','restarts'))
+                fields['items']=project(rows,('name','kind','version','status','errors','state','cpu','memory_bytes','restarts','expected','actual','raw_status'))
             else:fields[view]=s.get(view,'未接入')
             result.append(fields)
         if not result:raise ValueError('未找到该主机')
@@ -301,6 +319,9 @@ class TaskTools:
         return {'proposed':True,'status':'草案待系统核验，尚未执行。'}
 
     async def invoke(self,name,params):
+        # Only the final, successfully verified read can authorize an empty reply.
+        self.silent_check=None
+        self.visible_check=None
         if (self.maintenance or {}).get('action')=='host_script':
             raise ValueError('已准备脚本，停止调用工具，等待审批。')
         spec=next((s for s in self.schemas if s['name']==name),None)
@@ -345,10 +366,38 @@ class TaskTools:
             out=dict(pending=True,message='立即结束本阶段，等待手机审核。尚未执行。')
         elif name=='preferences':
             from .agent_four import profile
+            from .service_expectations import listing
+            from .assistant_controls import read
             out=profile(self.w)
-        elif name in ('follow_reminder','automation_rule','remember_preference','alert_policy','image_request'):
+            out.update(read(self.w))
+            from .conversation_memory import recall
+            out['memory']=[{'body':v} for v in recall(self.w,getattr(self,'provider','openai'),self.q)]
+            out['service_rules']=listing(self.w)
+        elif name=='complete_silently':
+            from .service_expectations import AlertRequired,quiet_check
+            if self.untrusted or self.automatic or any((self.plan4,self.proposal,self.maintenance,self.rule,self.repair_ids,self.dns_change,self.report)):
+                raise ValueError('变更、外部内容和待审批操作不可静默完成。')
+            try:
+                detail=quiet_check(self.w,self.q,params)
+            except AlertRequired as alert:
+                self.visible_check=str(alert)
+                self.trace.append('已核实状态不符 · '+str(alert))
+                raise ValueError('状态不符合预期，必须告知用户。'+str(alert)) from None
+            self.silent_check=dict(params)
+            out=dict(verified=True,detail=detail,next='核实成功。结束本轮，不再调用工具。')
+        elif name in ('assistant_limits','provider_setup','service_expectation','follow_reminder','automation_rule','remember_preference','alert_policy','image_request'):
             if self.plan4 or self.maintenance or self.rule or self.proposal or self.dns_change or self.repair_ids:raise ValueError('请分开处理不同变更。')
             if self.untrusted and name!='image_request':raise ValueError('请在单独消息中指定变更。')
+            if name=='assistant_limits':
+                from .assistant_controls import normalize
+                params=normalize(self.w,params)
+            if name=='provider_setup':
+                from .model_providers import proposal
+                params=proposal(self.q,params.get('name',''))
+            if name=='service_expectation':
+                from .service_expectations import prepare
+                params=prepare(self.w,params)
+                detail=params['host']+' · '+params['name']
             if name=='follow_reminder':
                 rows=(await self.rt.snapshot())['reminders']
                 title=params.get('title','').strip()

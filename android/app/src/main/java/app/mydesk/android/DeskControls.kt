@@ -3,15 +3,12 @@ package app.mydesk.android
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.background
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 
 /** Shared form controls keep the same appearance in pages, sheets, and account dialogs. */
 @Composable internal fun DeskTextField(
@@ -24,7 +21,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
     singleLine: Boolean=false,maxLines: Int=if(singleLine) 1 else Int.MAX_VALUE,minLines: Int=1
 ) {
     val colors=MaterialTheme.colorScheme
-    val fieldShape=RoundedCornerShape(17.dp)
+    val fieldShape=RoundedCornerShape(when {isPrism()->11.dp;isHarbor()->17.dp;else->8.dp})
     OutlinedTextField(value,onValueChange,modifier=modifier,enabled=enabled,label=label,
         placeholder=placeholder,suffix=suffix,trailingIcon=trailingIcon,supportingText=supportingText,isError=isError,
         visualTransformation=visualTransformation,keyboardOptions=keyboardOptions,
@@ -36,18 +33,24 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
             unfocusedContainerColor=deskPanelColor()))
 }
 
+// Keep Paper's blue for small informational marks, use tea-brown only for filled actions.
+@Composable internal fun deskActionColor() =
+    if(LocalDeskStyle.current!=DeskStyle.PAPER) MaterialTheme.colorScheme.primary else paperStock().accent
+
+@Composable internal fun deskOnActionColor() =
+    if(LocalDeskStyle.current!=DeskStyle.PAPER) MaterialTheme.colorScheme.onPrimary else paperStock().let {if(it.night)it.desk else it.page}
+
 @Composable internal fun DeskButton(onClick: ()->Unit,modifier: Modifier=Modifier,
     enabled: Boolean=true,content: @Composable RowScope.()->Unit) {
-    val shape=RoundedCornerShape(18.dp)
+    val shape=deskActionShape()
     Button(onClick,modifier=modifier.heightIn(min=48.dp),enabled=enabled,
-        shape=shape,colors=ButtonDefaults.buttonColors(containerColor=MaterialTheme.colorScheme.primary,
-            contentColor=MaterialTheme.colorScheme.onPrimary),
+        shape=shape,colors=ButtonDefaults.buttonColors(containerColor=deskActionColor(),contentColor=deskOnActionColor()),
         contentPadding=PaddingValues(horizontal=20.dp,vertical=12.dp),content=content)
 }
 
 @Composable internal fun DeskOutlinedButton(onClick: ()->Unit,modifier: Modifier=Modifier,
     enabled: Boolean=true,content: @Composable RowScope.()->Unit) {
-    val shape=RoundedCornerShape(18.dp)
+    val shape=deskActionShape()
     OutlinedButton(onClick,modifier=modifier.heightIn(min=48.dp),enabled=enabled,
         shape=shape,border=BorderStroke(1.dp,MaterialTheme.colorScheme.primary.copy(alpha=.65f)),
         contentPadding=PaddingValues(horizontal=18.dp,vertical=12.dp),content=content)
@@ -55,26 +58,13 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 
 @Composable internal fun DeskSettingRow(title: String,subtitle: String,onClick: ()->Unit,enabled: Boolean=true,
     icon: androidx.compose.ui.graphics.vector.ImageVector?=null) {
-    val shape=deskPanelShape()
-    Surface(onClick=onClick,enabled=enabled,shape=shape,color=deskPanelColor(),
-        border=deskPanelBorder(),shadowElevation=deskPanelElevation().dp,
-        modifier=Modifier.fillMaxWidth().heightIn(min=64.dp)) {
-        Row(Modifier.padding(horizontal=if(icon==null) 16.dp else 0.dp,vertical=10.dp),
-            verticalAlignment=androidx.compose.ui.Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-            if(icon!=null) {
-                val palette=MaterialTheme.colorScheme
-                val tile=Color(0xFFE9D9C6)
-                val tint=Color(0xFF765137)
-                val style=if(tile==null) Modifier.size(24.dp)
-                    else Modifier.size(36.dp).background(tile,MaterialTheme.shapes.small).padding(8.dp)
-                Icon(icon,null,modifier=style,tint=tint)
-            }
-            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
-                Text(title,style=MaterialTheme.typography.titleSmall)
-                if(subtitle.isNotEmpty()) Text(subtitle,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            if(icon!=null) Icon(androidx.compose.material.icons.Icons.AutoMirrored.Filled.KeyboardArrowRight,null,
-                tint=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.size(24.dp))
-        }
+    if(isPrism()) {
+        PrismSetting(title,subtitle,prismSettingArt(icon) ?: prismSection(title),enabled=enabled,click=onClick)
+        return
     }
+    if (isHarbor()) {
+        HarborSetting(title,subtitle,settingArt(icon),enabled=enabled,inset=true,click=onClick)
+        return
+    }
+    PaperSetting(title,subtitle,paperSettingArt(icon),enabled=enabled,onClick=onClick)
 }

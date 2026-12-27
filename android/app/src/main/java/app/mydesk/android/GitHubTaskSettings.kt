@@ -32,7 +32,8 @@ internal fun githubPreset(key: String): JsonObject=buildJsonObject {
 @Composable internal fun GitHubTaskSettings(settings: JsonObject,busy: Boolean,save: (JsonObject,()->Unit)->Unit,
     onClose: ()->Unit,checkTask: (String)->Unit,feedback: String,initialId: String?=null) {
     val initial=if(initialId=="wxstep") settings.obj("github") else settings.obj("github_tasks").obj(initialId ?: "")
-    var mode by remember {mutableStateOf(if(initial.isEmpty()) "" else "edit")}
+    val stepOnly=initialId=="wxstep"
+    var mode by remember {mutableStateOf(if(initial.isEmpty() && !stepOnly) "" else "edit")}
     var key by remember {mutableStateOf(initialId ?: "")}
     var draft by remember {mutableStateOf(initial)}
     var remove by remember {mutableStateOf(false)}
@@ -42,14 +43,14 @@ internal fun githubPreset(key: String): JsonObject=buildJsonObject {
         val payload=if(key=="wxstep") buildJsonObject {put("github",value)} else buildJsonObject {
             put("github_tasks",buildJsonObject {tasks.forEach {(id,item)->put(id,item)};put(key,value)})
         }
-        save(payload) {mode="";draft=buildJsonObject {}}
+        save(payload) {if(stepOnly)onClose() else {mode="";draft=buildJsonObject {}}}
     }
     DeskModalSheet(onDismissRequest={if(!busy) onClose()},dragDismissEnabled=!busy,sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
         Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(horizontal=24.dp,vertical=16.dp),verticalArrangement=Arrangement.spacedBy(16.dp)) {
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                if(mode.isNotEmpty()) IconButton({mode="";draft=buildJsonObject {}},enabled=!busy,modifier=Modifier.size(48.dp)) {Icon(Icons.AutoMirrored.Filled.ArrowBack,"返回 GitHub 任务")}
+                if(!stepOnly && mode.isNotEmpty()) IconButton({mode="";draft=buildJsonObject {}},enabled=!busy,modifier=Modifier.size(48.dp)) {DeskSymbol(Icons.AutoMirrored.Filled.ArrowBack,R.drawable.harbor_back,"返回 GitHub 任务")}
                 Text(when(mode) {"add"->"添加任务";"edit"->if(key=="wxstep") "步数" else "任务设置";else->"GitHub 任务"},Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
-                IconButton(onClose,enabled=!busy,modifier=Modifier.size(48.dp)) {Icon(Icons.Default.Close,"关闭 GitHub 任务")}
+                IconButton(onClose,enabled=!busy,modifier=Modifier.size(48.dp)) {DeskSymbol(Icons.Default.Close,R.drawable.harbor_close,"关闭 GitHub 任务")}
             }
             if(feedback.isNotBlank()) Text(feedback,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             when(mode) {
@@ -64,8 +65,6 @@ internal fun githubPreset(key: String): JsonObject=buildJsonObject {
                     exists=if(key=="wxstep") settings.obj("github").isNotEmpty() else tasks.containsKey(key),
                     check={checkTask(key)},remove={remove=true})
                 else -> {
-                    Text("微信步数与自动任务在这里单独管理。",style=MaterialTheme.typography.bodyMedium)
-                    GitHubTaskRow("步数",settings.obj("github"),busy,manual=true) {edit("wxstep",settings.obj("github"))}
                     tasks.entries.forEach {(id,item)->GitHubTaskRow(item.jsonObject.text("name"),item.jsonObject,busy) {edit(id,item.jsonObject)}}
                     DeskButton({mode="add"},enabled=!busy,modifier=Modifier.fillMaxWidth()) {Text("添加任务")}
                 }
@@ -75,7 +74,7 @@ internal fun githubPreset(key: String): JsonObject=buildJsonObject {
     }
     if(remove) AlertDialog(onDismissRequest={if(!busy) remove=false},title={Text("移除此接入？")},text={Text("停止同步并移除此项配置，已有任务历史保留。")},confirmButton={TextButton({
         val payload=if(key=="wxstep") buildJsonObject {put("github",JsonNull)} else buildJsonObject {put("github_tasks",buildJsonObject {tasks.filterKeys {it!=key}.forEach {(id,item)->put(id,item)}})}
-        save(payload) {remove=false;mode="";draft=buildJsonObject {}}
+        save(payload) {remove=false;if(stepOnly)onClose() else {mode="";draft=buildJsonObject {}}}
     },enabled=!busy) {Text("移除")}},dismissButton={TextButton({remove=false},enabled=!busy) {Text("取消")}})
 }
 

@@ -6,7 +6,7 @@ from .steward import redact
 from .operations import rpc,uuid4
 
 def snapshot(w,host,service=''):
-    at,data=w.latest(host)
+    at,data=w.evaluated(host)
     if not at or not 0<=w.now()-at<210:raise ValueError('节点样本过期或不存在。')
     rows=[x for x in data.get('services',[]) if not service or x.get('name')==service]
     if service and not rows:raise ValueError('未在当前清单找到服务。')

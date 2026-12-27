@@ -9,9 +9,4 @@ Android App 继续通过服务器地址、账号和密码登录。登录凭证�
 - `POST /api/login`：保留账密登录；App 请求携带 `client=android`。
 - 已登录 App 请求携带 `X-MyDesk-Client: android`，用于升级仍有效的旧会话。
 
-后端保留已发布客户端使用的扫码接口。当前源码不再提供电脑登录页。
-- `POST /api/qr-login`：建立短时登录请求，返回本地生成的二维码。创建频率限制为每个客户端地址每分钟十次。
-- `GET /api/qr-login/{id}`：只有持有对应 HttpOnly 浏览器 Cookie 的发起浏览器能查询并兑换登录结果。
-- `POST /api/qr-login/preview`、`POST /api/qr-login/confirm`：需要有效 App 会话与 CSRF 校验；预览不会直接登录电脑。
-
-SQLite `sessions.expires` 为 NULL 表示 App 会话永久有效，网页会话继续保存到期时间。扫码凭证和浏览器兑换凭证仅保存 SHA-256 摘要；二维码由后端 qrcode 库生成，不依赖外部二维码服务。Android 使用 ZXing Android Embedded 在手机本地识别二维码，不需要 Google Play 服务。
+从 5.1.0 起移除历史电脑扫码登录接口和客户端相机权限。现有手机登录继续有效，无需重新绑定设备。

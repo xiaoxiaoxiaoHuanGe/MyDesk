@@ -8,8 +8,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -83,7 +81,9 @@ import kotlinx.coroutines.*
                 val canUsePicture=!model.busy && model.draft.isBlank() && model.attachment==null
                 AgentIcon(R.drawable.agent_edit,"继续修改",canUsePicture){model.draft="修改图片 #"+id.take(8)+"，"}
                 IconButton({model.draft="重新生成图片 #"+id.take(8);model.send("")},enabled=canUsePicture){
-                    Icon(Icons.Default.Refresh,"重新生成")
+                    if(isPrism())PrismIcon(PrismArt.REFRESH,20.dp,"重新生成")
+                    else if(isHarbor()) Icon(androidx.compose.ui.res.painterResource(R.drawable.harbor_refresh),"重新生成",Modifier.size(20.dp))
+                    else Icon(androidx.compose.ui.res.painterResource(R.drawable.paper_refresh),"重新生成",Modifier.size(20.dp))
                 }
             }
         }

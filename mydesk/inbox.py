@@ -40,6 +40,9 @@ class Inbox:
             ''')
             if 'archived_at' not in {r[1] for r in db.execute('PRAGMA table_info(inbox_messages)')}:
                 db.execute('ALTER TABLE inbox_messages ADD COLUMN archived_at TEXT')
+            if 'restored_at' not in {r[1] for r in db.execute('PRAGMA table_info(inbox_messages)')}:
+                db.execute('ALTER TABLE inbox_messages ADD COLUMN restored_at TEXT')
+            db.execute('CREATE INDEX IF NOT EXISTS inbox_waiting ON inbox_messages(received_at) WHERE archived_at IS NULL')
     def sources(self):
         with self.desk.connect() as db:
             return [dict(r) for r in db.execute('SELECT id,name,kind,enabled,last_received_at FROM notification_sources WHERE deleted_at IS NULL ORDER BY rowid')]
@@ -91,6 +94,12 @@ class Inbox:
             self._prune(db,now)
         return True
     def _prune(self,db,now):
+        # Run with the regular server snapshot tick even when no phone is connected.
+        # Moving a message back explicitly starts another 72-hour window.
+        deadline=stamp(now-timedelta(hours=72))
+        db.execute("""UPDATE inbox_messages SET archived_at=?, read_at=COALESCE(read_at,?)
+            WHERE archived_at IS NULL AND received_at<=? AND (restored_at IS NULL OR restored_at<=?)""",
+            (stamp(now),stamp(now),deadline,deadline))
         cutoff=stamp(now-timedelta(days=90))
         removed=[r[0] for r in db.execute('SELECT id FROM inbox_messages WHERE received_at<? OR seq IN (SELECT seq FROM inbox_messages ORDER BY seq DESC LIMIT -1 OFFSET 10000)',(cutoff,))]
         for identifier in removed:
@@ -99,14 +108,36 @@ class Inbox:
                 db.execute('DELETE FROM native_deliveries WHERE event_id=?',(dispatch['event_id'],))
                 db.execute('DELETE FROM native_events WHERE id=?',(dispatch['event_id'],))
             db.execute('DELETE FROM inbox_dispatch WHERE message_id=?',(identifier,));db.execute('DELETE FROM inbox_messages WHERE id=?',(identifier,))
-    def page(self,limit=50,before=None,source_id=None,now=None,archived=False):
+    def page(self,limit=50,before=None,source_id=None,now=None,archived=False,*,page=None,anchor=None):
+        """Keep the previous cursor API. Numbered pages use a stable arrival boundary."""
         if type(archived) is not bool:raise ValueError('归档筛选无效')
-        if type(limit) is not int or not 1<=limit<=100 or (before is not None and (type(before) is not int or before<1)) or (source_id is not None and (not isinstance(source_id,str) or not ID.fullmatch(source_id))):raise ValueError('分页参数无效')
+        if (type(limit) is not int or not 1<=limit<=100
+                or source_id is not None and (not isinstance(source_id,str) or not ID.fullmatch(source_id))
+                or before is not None and (page is not None or type(before) is not int or not 1<=before<2**63)
+                or page is not None and (type(page) is not int or page<1)
+                or anchor is not None and (type(anchor) is not int or not 0<=anchor<2**63)):
+            raise ValueError('分页参数无效')
         with self.desk.connect() as db:
+            db.execute('BEGIN IMMEDIATE' if now else 'BEGIN')
             if now:self._prune(db,now)
-            rows=[dict(r) for r in db.execute('SELECT * FROM inbox_messages WHERE (archived_at IS NOT NULL)=? AND (? IS NULL OR seq<?) AND (? IS NULL OR source_id=?) ORDER BY seq DESC LIMIT ?', (archived,before,before,source_id,source_id,limit))]
-        for row in rows:row['summary']=row['body'][:500];row.pop('idempotency_key',None)
-        return {'items':rows,'next_cursor':rows[-1]['seq'] if len(rows)==limit else None}
+            latest=db.execute('SELECT COALESCE(MAX(seq),0) FROM inbox_messages').fetchone()[0]
+            if anchor is None:anchor=latest
+            scope=(anchor,source_id,source_id)
+            counts=dict(db.execute("""SELECT archived_at IS NOT NULL,COUNT(*) FROM inbox_messages
+                WHERE seq<=? AND (? IS NULL OR source_id=?) GROUP BY archived_at IS NOT NULL""",scope))
+            total=counts.get(int(archived),0)
+            pages=max(1,(total+limit-1)//limit)
+            number=min(page or 1,pages)
+            rows=[dict(r) for r in db.execute("""SELECT seq,id,source_id,source_name,title,body,
+                msg_type,received_at,read_at,archived_at FROM inbox_messages
+                WHERE seq<=? AND (? IS NULL OR source_id=?) AND (archived_at IS NOT NULL)=?
+                  AND (? IS NULL OR seq<?) ORDER BY seq DESC LIMIT ? OFFSET ?""",
+                (*scope,archived,before,before,limit+1,(number-1)*limit))]
+        for row in rows:row['summary']=row['body'][:500]
+        return dict(items=rows[:limit],next_cursor=rows[limit-1]['seq'] if len(rows)>limit else None,
+                    page=number,pages=pages,total=total,inbox_count=counts.get(0,0),archive_count=counts.get(1,0),
+                    anchor=anchor,latest_seq=latest)
+
     def detail(self,identifier):
         with self.desk.connect() as db:row=db.execute('SELECT * FROM inbox_messages WHERE id=?',(identifier,)).fetchone()
         if not row:raise IncomingError(404,'消息已清理或不存在')
@@ -127,7 +158,9 @@ class Inbox:
         if type(archived) is not bool or not isinstance(ids,list) or not 1<=len(ids)<=100 or any(not isinstance(i,str) or not ID.fullmatch(i) for i in ids):raise ValueError('归档范围无效')
         with self.desk.connect() as db:
             for identifier in ids:
-                db.execute('UPDATE inbox_messages SET archived_at=?,read_at=COALESCE(read_at,?) WHERE id=?',(stamp(now) if archived else None,stamp(now),identifier))
+                db.execute("""UPDATE inbox_messages SET archived_at=?,read_at=COALESCE(read_at,?),
+                            restored_at=? WHERE id=? AND (archived_at IS NOT NULL)!=?""",
+                           (stamp(now) if archived else None,stamp(now),None if archived else stamp(now),identifier,archived))
         return {'saved':True}
     def settle(self,keys,now):
         if not isinstance(keys,list) or len(keys)>100 or not all(isinstance(k,str) and re.fullmatch('[a-f0-9]{64}',k) for k in keys):
@@ -147,7 +180,8 @@ class Inbox:
             self._prune(db,now)
             archived=[r[0] for r in db.execute("SELECT id FROM inbox_messages WHERE archived_at IS NOT NULL ORDER BY archived_at DESC LIMIT 256")]
             recent=[dict(r) for r in db.execute('SELECT seq,id,source_id,source_name,title,received_at,read_at,archived_at,substr(body,1,500) AS summary FROM inbox_messages WHERE archived_at IS NULL ORDER BY seq DESC LIMIT 3')]
-            unread=db.execute('SELECT COUNT(*) FROM inbox_messages WHERE read_at IS NULL AND archived_at IS NULL').fetchone()[0]
+            inbox_count,archive_count,unread=db.execute("""SELECT COUNT(*)-COUNT(archived_at),COUNT(archived_at),
+                     COUNT(CASE WHEN read_at IS NULL AND archived_at IS NULL THEN 1 END) FROM inbox_messages""").fetchone()
             latest=db.execute('SELECT COALESCE(MAX(seq),0) FROM inbox_messages').fetchone()[0]
             sources=[dict(r) for r in db.execute('SELECT id,name,kind,enabled,last_received_at FROM notification_sources WHERE deleted_at IS NULL ORDER BY rowid')]
-        return {'archived_ids':archived,'archive_supported':True,'supported':True,'recent':recent,'unread':unread,'latest_seq':latest,'sources':sources}
+        return {'inbox_count':inbox_count,'archive_count':archive_count,'archived_ids':archived,'archive_supported':True,'supported':True,'recent':recent,'unread':unread,'latest_seq':latest,'sources':sources}

@@ -14,6 +14,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.Color
@@ -42,35 +43,22 @@ import androidx.compose.ui.unit.dp
     compactSummary:Boolean=false,
     onOpen: (kotlinx.serialization.json.JsonObject)->Unit={}) {
     val palette=MaterialTheme.colorScheme
+    val harbor=isHarbor()
+    val prism=isPrism()
     var expanded by remember(attention,compactSummary) { mutableStateOf(attention.isNotEmpty() && !compactSummary) }
-    val newMessages=attention.count {it.text("kind") in setOf("mail","notice","inbox")}
-    val confirmations=attention.count {it.text("ack_token").isNotBlank()}
-    val summary=buildList {
-        if(newMessages>0) add("$newMessages 条新消息")
-        if(confirmations>0) add("$confirmations 个待确认")
-        if(isEmpty() && attention.isNotEmpty()) add("${attention.size} 项待处理")
-        if(isEmpty() && attention.isEmpty()) add(if(hasSnapshot) "暂无待处理事项" else "等待首次同步")
-    }.joinToString(" · ")
-    DeskThemePanel(modifier=Modifier.fillMaxWidth().testTag("attention-card"),
-        contentPadding=PaddingValues(horizontal=13.dp,vertical=11.dp)) {
+    // Share one classification rule: a missing token is never a pending confirmation.
+    val summary=harborAttentionSummary(attention,hasSnapshot)
+    val panel: @Composable (@Composable ColumnScope.() -> Unit) -> Unit = { body ->
+        val modifier=Modifier.fillMaxWidth().testTag("attention-card")
+        if(harbor || prism) DeskThemePanel(modifier=modifier,contentPadding=PaddingValues(horizontal=13.dp,vertical=11.dp),content=body)
+        else PaperAttentionPanel(attention.isNotEmpty(),modifier,body)
+    }
+    panel {
         Row(Modifier.fillMaxWidth().clickable(enabled=attention.isNotEmpty()) {expanded=!expanded},
             verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(11.dp)) {
-            val tile=Color(0xFFE7D5BE)
-            Surface(shape=CircleShape,color=tile,modifier=Modifier.size(38.dp)) {
-                Box(contentAlignment=Alignment.Center) {
-                    Icon(Icons.Default.Notifications,null,tint=palette.primary,
-                        modifier=Modifier.size(19.dp))
-                }
-            }
-            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)) {
-                Text("待处理事项",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
-                Text(summary,style=MaterialTheme.typography.bodySmall,color=palette.onSurfaceVariant,maxLines=1,
-                    overflow=TextOverflow.Ellipsis)
-            }
-            if(attention.isNotEmpty()) Icon(Icons.AutoMirrored.Filled.ArrowForward,null,
-                Modifier.size(19.dp).then(if(expanded) Modifier.rotate(90f) else Modifier),
-                tint=palette.onSurfaceVariant)
-            else Icon(Icons.Default.Check,null,Modifier.size(20.dp),tint=Color(0xFF35B978))
+            if(prism) PrismAttention(attention.size,summary,expanded)
+            else if(harbor) HarborAttentionHeading(attention.size,summary,expanded,hasSnapshot)
+            else PaperAttentionHeading(attention,summary,expanded,hasSnapshot)
         }
         if(expanded) {
             HorizontalDivider(Modifier.padding(vertical=8.dp),color=palette.outlineVariant.copy(alpha=.65f))
@@ -79,8 +67,14 @@ import androidx.compose.ui.unit.dp
                 val reminder=entry.text("kind")=="reminder"
                 Row(Modifier.fillMaxWidth().clickable {onOpen(entry)}.padding(vertical=5.dp),
                     verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)) {
-                    Icon(if(reminder) Icons.Default.Notifications else Icons.Default.Warning,null,
-                        Modifier.size(17.dp),tint=if(reminder) palette.primary else palette.error)
+                    if(prism && reminder)PrismIcon(PrismArt.REMINDER,20.dp)
+                    else if(prism)Icon(Icons.Default.Warning,null,Modifier.size(17.dp),tint=palette.error)
+                    else if (harbor && reminder) androidx.compose.foundation.Image(
+                        painterResource(R.drawable.harbor_nav_reminder), null, Modifier.size(20.dp))
+                    else if (harbor) Icon(painterResource(R.drawable.harbor_alert),null,Modifier.size(17.dp),tint=palette.error)
+                    else if(reminder) androidx.compose.foundation.Image(
+                        painterResource(R.drawable.paper_nav_reminder),null,Modifier.size(20.dp))
+                    else Icon(painterResource(R.drawable.paper_alert),null,Modifier.size(17.dp),tint=paperStock().warning)
                     Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
                         Text(if(entry.text("kind")=="steps") entry.text("title").replaceFirst("微信步数","步数") else entry.text("title"),
                             style=MaterialTheme.typography.titleSmall)
@@ -95,36 +89,11 @@ import androidx.compose.ui.unit.dp
                     if(reminder && completeReminder!=null) FilledTonalIconButton(
                         onClick={completeReminder(entry)},enabled=!busy && canComplete(entry),
                         modifier=Modifier.testTag("complete-reminder-"+entry.text("id"))) {
-                        Icon(Icons.Default.Check,contentDescription="完成提醒："+entry.text("title"))
+                        if(harbor) Icon(painterResource(R.drawable.harbor_done),"完成提醒："+entry.text("title"),Modifier.size(20.dp))
+                        else Icon(painterResource(R.drawable.paper_done),"完成提醒："+entry.text("title"),Modifier.size(20.dp))
                     }
                 }
             }
         }
-    }
-}
-@Composable internal fun WorkbenchTaskCard(tasks: List<kotlinx.serialization.json.JsonObject>,zone: String,detail: (kotlinx.serialization.json.JsonObject)->Unit,history: ()->Unit) {
-    DeskCard("自动任务") {
-        if(tasks.isEmpty()) Text("暂无执行记录",style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
-        tasks.forEach {task ->
-            Surface(onClick={detail(task)},shape=deskPanelShape(),color=deskPanelColor(),border=deskPanelBorder(),shadowElevation=deskPanelElevation().dp,modifier=Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                    Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                        Text(task.text("task_name"),modifier=Modifier.weight(1f),style=MaterialTheme.typography.titleSmall,maxLines=2,overflow=TextOverflow.Ellipsis)
-                        DeskStateBadge(taskStatus(task), task.text("status") in setOf("failed", "warning", "unknown", "tracking_error") || task.text("message", "").contains("通知失败"))
-                    }
-                    if(task.text("task_id","").startsWith("github.")) {
-                        val parts=task.text("message","").split(" · ").filter {it.isNotBlank() && it != "签到成功" && !it.matches(Regex("成功 \\d+ / 失败 \\d+ / 已签到 \\d+"))}
-                        FlowRow(horizontalArrangement=Arrangement.spacedBy(12.dp),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-                            parts.forEach {part -> Text(part,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
-                        }
-                    } else if(task.text("message","").isNotBlank()) Text(task.text("message"),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=2,overflow=TextOverflow.Ellipsis)
-                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                        Text(date(task.text("timestamp",""),zone),modifier=Modifier.weight(1f),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-                        Icon(Icons.AutoMirrored.Filled.ArrowForward,contentDescription=null,modifier=Modifier.size(16.dp),tint=MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
-        }
-        DeskOutlinedButton(history,modifier=Modifier.fillMaxWidth()) {Text("查看全部历史")}
     }
 }

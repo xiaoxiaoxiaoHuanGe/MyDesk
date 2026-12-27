@@ -10,8 +10,6 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -73,7 +71,8 @@ internal fun VoiceBubble(line: AssistantLine, model: AssistantModel, color: Colo
     var progress by remember { mutableFloatStateOf(0f) }
     var dragging by remember { mutableStateOf(false) }
     val active = model.playingVoice == line.voiceId
-    val ink = Color(0xFFFFF7E8)
+    val harbor = isHarbor()
+    val ink = if(isPrism())androidx.compose.material3.MaterialTheme.colorScheme.onPrimaryContainer else if (harbor) Color(0xFFE8FFFB) else Color(0xFFFFF7E8)
     val bars = remember(line.waveform) { line.waveform.take(40).mapNotNull { it.digitToIntOrNull(16) } }
     LaunchedEffect(active, lifecycle) {
         if (!active) return@LaunchedEffect
@@ -127,7 +126,7 @@ internal fun VoiceBubble(line: AssistantLine, model: AssistantModel, color: Colo
         ready?.let { it.seekTo((progress * it.duration).toInt()) }
     }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-        Surface(shape = RoundedCornerShape(20.dp), color = color, contentColor = ink) {
+        Surface(shape = if(isPrism())RoundedCornerShape(16.dp,16.dp,4.dp,16.dp) else if(harbor)RoundedCornerShape(20.dp) else paperTab, color = color, contentColor = ink) {
             Column(Modifier.widthIn(max = 300.dp)) {
                 Row(Modifier.width((192 + line.voiceSeconds.coerceIn(0,18)*6).dp)
                     .clickable(enabled = line.text.isNotEmpty(),
@@ -147,10 +146,14 @@ internal fun VoiceBubble(line: AssistantLine, model: AssistantModel, color: Colo
                             contentAlignment=Alignment.Center) {
                             if (active && ready == null) CircularProgressIndicator(Modifier.size(16.dp)
                                 .semantics { contentDescription = "取消加载" }, color=ink, strokeWidth=2.dp)
-                            else if (active && !paused) Canvas(Modifier.size(16.dp).semantics { contentDescription="暂停播放" }) {
-                                for (x in listOf(.29f,.71f)) drawLine(ink,Offset(size.width*x,2f),
-                                    Offset(size.width*x,size.height-2f),3.dp.toPx(),StrokeCap.Round)
-                            } else Icon(Icons.Default.PlayArrow, if (paused) "继续播放" else "播放语音", tint=ink)
+                            else {
+                                val playing=active && !paused
+                                val mark=if(harbor) {
+                                    if(playing) R.drawable.harbor_pause else R.drawable.harbor_play
+                                } else if(playing) R.drawable.paper_pause else R.drawable.paper_play
+                                Icon(androidx.compose.ui.res.painterResource(mark),
+                                    if(playing)"暂停播放" else if(paused)"继续播放" else "播放语音",Modifier.size(17.dp),tint=ink)
+                            }
                         }
                     }
                     Canvas(Modifier.weight(1f).height(44.dp).padding(horizontal=5.dp)

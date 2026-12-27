@@ -181,10 +181,31 @@ async def commit(engine,job,turn,tools):
     if job.data['amendments'] or any([tools.maintenance,tools.repair_ids,tools.proposal,tools.dns_change,tools.rule]):
         return _reply('一次仅处理一个变更，请分开提出。',outcome='blocked')
     if name!='image_request' and tools.untrusted:raise ValueError('请单独提出此项设置。')
-    if name=='follow_reminder':
+    if name=='provider_setup':
+        return dict(_reply('请核对要接入的域名，在手机卡片内填写密钥。'),provider_setup=p)
+    if name=='assistant_limits':
+        from .assistant_controls import normalize
+        p=normalize(w,p)
+        if p['action']=='quiet':
+            question='修改消息静默时段 · '+p['start']+' 至 '+p['end'] if p['start']!=p['end'] else '关闭消息静默时段'
+        else:
+            question=('修改每日模型调用上限' if p['action']=='budget' else '仅今天调整模型调用上限')+'为 '+str(p['value'])+' 次，可能产生额外费用'
+    elif name=='follow_reminder':
         mins=p['minutes']
         what='每 %d 分钟重复直至完成'%mins if mins else '停止重复，保留原提醒'
         question=f"提醒「{p['title']}」 · {what}"
+    elif name=='service_expectation':
+        from .steward import NAMES
+        from .service_expectations import description,info,stored,subject
+        if not can_write(w):raise ValueError('已暂停或仅观察，未更改监控规则。')
+        existing=stored(w).get(subject(p['host'],p['name']))
+        if existing and existing['kind']==p['kind'] and existing['expected']==p['expected']:
+            row=info(w,existing)
+            tools.trace.append('原规则保持不变 · '+description(row))
+            return _reply('原规则已生效 · '+description(row),outcome='verified')
+        what={'stopped':'应停止，意外启动告警，关闭自动重启授权。','running':'应运行，持续异常告警。',
+              'default':'撤销自定义规则，恢复默认监控。'}[p['expected']]
+        question=NAMES.get(p['host'],p['host'])+' · '+p['name']+' · '+what+'仅改监控，不启停服务。'
     elif name=='automation_rule':
         if not can_write(w) or SENSITIVE.search(p['target']):raise ValueError('当前暂停或条件中含敏感内容。')
         question='新增自动化 · '+p['title']+'\n条件触发时提醒一次，恢复后重新布防。'
@@ -198,7 +219,7 @@ async def commit(engine,job,turn,tools):
     else:raise ValueError('未知申请')
     from .autopilot import picture,routine,log_auto
     text=turn['text']
-    automatic=routine(w,name,p,text)
+    automatic=name!='assistant_limits' and routine(w,name,p,text)
     if name=='image_request':
         opt=packet[1]
         attachment=job.data.get('attachment') or {}
@@ -209,7 +230,7 @@ async def commit(engine,job,turn,tools):
                    and (not attachment or explicit_edit) and picture(('修改图片 '+text) if explicit_edit else text,opt))
     if automatic:
         label={'image_request':'单张普通图片','follow_reminder':'持续提醒','remember_preference':'普通记忆',
-               'automation_rule':'只读监控条件','alert_policy':'通知偏好'}[name]
+               'automation_rule':'只读监控条件','alert_policy':'通知偏好','service_expectation':'可撤销的服务预期状态'}[name]
         log_auto(w,tools,label)
     elif not await approve(engine,job,question):return _reply('未批准或已过期，没有执行。',outcome='rejected')
     job.in_effect=True
@@ -218,13 +239,20 @@ async def commit(engine,job,turn,tools):
         job.update('正在生成图片','')
         w.consume()
         return await agent_media.generate(engine,turn,packet)
-    if name=='follow_reminder':
+    if name=='assistant_limits':
+        from .assistant_controls import apply_limit
+        question=apply_limit(w,p)
+    elif name=='follow_reminder':
         rt=engine.operator.runtime
         await rt.command('reminder/nag',dict(id=p['id'],revision=p['revision'],minutes=mins))
         rows=(await rt.snapshot())['reminders']
         if not any(r['id']==p['id'] and r['revision']==p['revision'] and r.get('nag_minutes',0)==mins for r in rows):
             raise ValueError('未核实提醒设置，请刷新后查看。')
         turn['context'].update(reminder_id=p['id'],reminder_title=p['title'])
+    elif name=='service_expectation':
+        from .service_expectations import change
+        question=change(w,p)
+        tools.trace.append(question)
     elif name=='automation_rule':
         if not can_write(w):raise ValueError('自动运行已暂停。')
         key=add(w,p)

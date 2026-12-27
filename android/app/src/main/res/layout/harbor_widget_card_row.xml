@@ -1,0 +1,9 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/card_line" android:background="@drawable/harbor_tap" android:layout_width="match_parent" android:layout_height="0dp"
+    android:layout_weight="1" android:orientation="horizontal" android:gravity="center_vertical">
+    <TextView android:id="@+id/card_label" android:layout_width="0dp" android:layout_weight="0.30"
+        android:layout_height="wrap_content" android:textSize="12sp" android:singleLine="true" android:ellipsize="end" />
+    <TextView android:id="@+id/card_title" android:layout_width="0dp" android:layout_weight="0.70"
+        android:layout_marginStart="7dp" android:layout_height="wrap_content" android:textSize="13sp"
+        android:singleLine="true" android:ellipsize="end" />
+</LinearLayout>

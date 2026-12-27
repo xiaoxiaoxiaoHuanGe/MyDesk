@@ -12,7 +12,7 @@ class MailWindowTests(unittest.IsolatedAsyncioTestCase):
         cfg={'gmail_accounts':{
             'work':{'name':'工作','username':'work@gmail.com','password':'private-work','enabled':True,'limit':5},
             'home':{'name':'私人','username':'home@gmail.com','password':'private-home','enabled':True,'limit':5}},'network':{'enabled':False}}
-        def poll(spec):
+        def poll(spec,preload=None):
             times=['2026-10-04T01:00:00Z','2026-10-04T12:00:00+08:00','2026-10-04T05:00:00Z','2026-10-04T07:00:00Z'] if spec['name']=='工作' else ['2026-10-04T02:00:00Z','2026-10-04T06:00:00Z','2026-10-04T08:00:00Z']
             return {'unread':2,'items':[{'id':str(i),'subject':str(i),'received_at':time,'sender':'sender','unread':True} for i,time in enumerate(times)]}
         with tempfile.TemporaryDirectory() as directory:

@@ -6,15 +6,16 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.os.Bundle
 import android.widget.RemoteViews
+import androidx.compose.ui.graphics.toArgb
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 internal data class CardRow(val label:String,val title:String,val route:String)
-internal data class DesktopCards(val signedIn:Boolean,val pending:List<CardRow>,val messages:List<CardRow>)
+internal data class DesktopCards(val signedIn:Boolean,val pending:List<CardRow>,val messages:List<CardRow>,
+    val style:DeskStyle=DeskStyle.PAPER,val theme:String="system")
 
 internal fun preview(value:String):String {
     if(Regex("验证码|校验码|动态密码|一次性|口令|\\bOTP\\b|verification code|security code",RegexOption.IGNORE_CASE).containsMatchIn(value)) return "验证消息 · 打开查看"
@@ -22,7 +23,7 @@ internal fun preview(value:String):String {
 }
 
 internal fun desktopCards(state:HomeState,now:Instant):DesktopCards {
-    if(!state.authenticated || !state.ready) return DesktopCards(false,emptyList(),emptyList())
+    if(!state.authenticated || !state.ready) return DesktopCards(false,emptyList(),emptyList(),state.style,state.theme)
     val items=mutableListOf<CardRow>()
     val snap=state.snapshot
     val due=state.reminders.filter {it.status in setOf("pending","snoozed") && Instant.parse(it.remindAt)<=now}
@@ -48,7 +49,7 @@ internal fun desktopCards(state:HomeState,now:Instant):DesktopCards {
             val source=if(mail) row.text("sender","邮件").substringBefore('<').substringBefore('@').trim().ifBlank {"邮件"} else row.text("source_name","通知")
             CardRow(preview(source),preview(row.text(if(mail)"subject" else "title","").ifBlank {"无标题"}),if(mail)"mail" else "notice")
         }.toList()
-    return DesktopCards(true,items.take(5),messages)
+    return DesktopCards(true,items.take(5),messages,state.style,state.theme)
 }
 
 internal fun cardViews(ctx:Context,kind:Class<*>,data:DesktopCards):RemoteViews {
@@ -59,7 +60,21 @@ internal fun cardViews(ctx:Context,kind:Class<*>,data:DesktopCards):RemoteViews 
         if(route=="voice") attachVoiceProof(ctx,intent)
         return PendingIntent.getActivity(ctx,31040+route.hashCode(),intent,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
-    if(kind==AgentWidget::class.java) return RemoteViews(ctx.packageName,R.layout.desk_agent).apply {
+    val layered=data.style!=DeskStyle.PAPER
+    val dark=ctx.widgetNight(data.theme)
+    val colors=styleColors(data.style,dark)
+    if(kind==AgentWidget::class.java) return RemoteViews(ctx.packageName,if(layered)R.layout.harbor_widget_agent else R.layout.desk_agent).apply {
+        if(layered) {
+            layeredArt(data.style,dark,R.drawable.harbor_widget_agent,PrismArt.CORE,PrismArt.SETTING)
+            setInt(R.id.harbor_agent_base,"setColorFilter",colors.surface.toArgb())
+            setTextColor(R.id.harbor_agent_title,colors.onSurface.toArgb())
+        } else {
+            paperArtwork(dark,R.drawable.paper_widget_agent)
+            setInt(R.id.paper_base,"setColorFilter",colors.surface.toArgb())
+            setTextColor(R.id.agent_write,colors.onSurface.toArgb())
+            setOnClickPendingIntent(R.id.paper_stamp,open("agent"))
+        }
+        setOnClickPendingIntent(R.id.agent_widget,open("agent"))
         setOnClickPendingIntent(R.id.agent_write,open("agent"))
         setOnClickPendingIntent(R.id.agent_speak,open("voice"))
     }
@@ -67,7 +82,26 @@ internal fun cardViews(ctx:Context,kind:Class<*>,data:DesktopCards):RemoteViews 
     val max=if(kind==PendingSmall::class.java || kind==MessagesSmall::class.java) 3 else 5
     val rows=if(pending)data.pending else data.messages
     val route=if(pending)"pending" else "home"
-    return RemoteViews(ctx.packageName,R.layout.desk_cards).apply {
+    return RemoteViews(ctx.packageName,if(layered)R.layout.harbor_widget_cards else R.layout.desk_cards).apply {
+        if(layered) {
+            layeredArt(data.style,dark,when(kind) {
+                PendingSmall::class.java -> R.drawable.harbor_widget_pending_s
+                PendingLarge::class.java -> R.drawable.harbor_widget_pending_l
+                MessagesSmall::class.java -> R.drawable.harbor_widget_messages_s
+                else -> R.drawable.harbor_widget_messages_l
+            },if(pending)PrismArt.ATTENTION else PrismArt.MAIL,if(pending)PrismArt.TIME else PrismArt.BANNER)
+            setInt(R.id.harbor_cards_base,"setColorFilter",colors.surface.toArgb())
+        } else {
+            paperArtwork(dark,when(kind) {
+                PendingSmall::class.java -> R.drawable.paper_widget_pending_s
+                PendingLarge::class.java -> R.drawable.paper_widget_pending_l
+                MessagesSmall::class.java -> R.drawable.paper_widget_messages_s
+                else -> R.drawable.paper_widget_messages_l
+            })
+            setInt(R.id.paper_base,"setColorFilter",colors.surface.toArgb())
+        }
+        setTextColor(R.id.cards_heading,colors.onSurface.toArgb())
+        setTextColor(R.id.cards_clock,colors.onSurfaceVariant.toArgb())
         setOnClickPendingIntent(R.id.cards_root,open(route))
         setTextViewText(R.id.cards_heading,if(pending)"待处理事项" else "最近消息")
         removeAllViews(R.id.cards_rows)
@@ -76,7 +110,9 @@ internal fun cardViews(ctx:Context,kind:Class<*>,data:DesktopCards):RemoteViews 
             pending->"暂无待处理事项"
             else->"暂无新消息"
         },route))}) {
-            addView(R.id.cards_rows,RemoteViews(ctx.packageName,R.layout.desk_card_row).apply {
+            addView(R.id.cards_rows,RemoteViews(ctx.packageName,if(layered) R.layout.harbor_widget_card_row else R.layout.desk_card_row).apply {
+                setTextColor(R.id.card_label,(if(pending) colors.tertiary else colors.primary).toArgb())
+                setTextColor(R.id.card_title,colors.onSurface.toArgb())
                 setTextViewText(R.id.card_label,item.label)
                 setTextViewText(R.id.card_title,item.title)
                 setOnClickPendingIntent(R.id.card_line,open(item.route))

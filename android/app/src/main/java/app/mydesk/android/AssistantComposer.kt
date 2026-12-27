@@ -10,15 +10,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
@@ -41,6 +38,8 @@ internal fun AssistantComposer(
     onCancel: (() -> Unit)? = null
 ) {
     val colors = MaterialTheme.colorScheme
+    val harbor = isHarbor()
+    val prism = isPrism()
     val recording = recordingStatus != null
     val canSend = !busy && !recording && value.isNotBlank()
     val inputState = remember { MutableInteractionSource() }
@@ -51,14 +50,14 @@ internal fun AssistantComposer(
         focused -> colors.primary
         else -> colors.outlineVariant
     }
-    val shellShape=RoundedCornerShape(27.dp)
+    val shellShape=RoundedCornerShape(when{prism->18.dp;harbor->27.dp;else->12.dp})
     val shellColor=MaterialTheme.colorScheme.surface
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().testTag(if(prism)"prism-composer" else if(harbor)"harbor-composer" else "paper-composer"),
         color = shellColor,
         shape = shellShape,
         border = BorderStroke(1.dp,border),
-        shadowElevation=2.dp
+        shadowElevation=0.dp
     ) {
         Row(
             Modifier.fillMaxWidth().padding(5.dp),
@@ -85,19 +84,21 @@ internal fun AssistantComposer(
             ) {
                 Box(
                     Modifier.size(44.dp).background(
-                        if (cancelling) colors.errorContainer else Color(0xFFEADBC7),
-                        CircleShape
+                        if (cancelling) colors.errorContainer else if(harbor || prism) colors.primaryContainer else paperStock().slip,
+                        if(harbor) CircleShape else deskActionShape()
                     ),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (recording) {
-                        Box(Modifier.size(15.dp).background(if (cancelling) colors.error else Color(0xFF765137), RoundedCornerShape(3.dp)))
+                    if(prism && recording && !cancelling) PrismCore(PrismPhase.Listening,36.dp){ levels.lastOrNull() ?: 0 }
+                    else if (recording) {
+                        Box(Modifier.size(15.dp).background(if (cancelling) colors.error else if(harbor) colors.primary else paperStock().accent, RoundedCornerShape(3.dp)))
+                    } else if(prism) PrismIcon(PrismArt.MIC,23.dp,alpha=if(busy).45f else 1f)
+                    else if(harbor) {
+                        androidx.compose.foundation.Image(painterResource(R.drawable.harbor_mic),null,Modifier.size(33.dp),
+                            alpha=if(busy) .45f else 1f)
                     } else {
-                        Icon(
-                            painterResource(R.drawable.shortcut_voice), contentDescription = null,
-                            modifier = Modifier.size(22.dp),
-                            tint = Color(0xFF765137).copy(alpha = if (busy) .38f else 1f)
-                        )
+                        androidx.compose.foundation.Image(painterResource(R.drawable.paper_mic),null,Modifier.size(33.dp),
+                            alpha=if(busy) .45f else 1f)
                     }
                 }
             }
@@ -131,19 +132,21 @@ internal fun AssistantComposer(
             }
             if (recording && onCancel != null) {
                 IconButton(onClick = onCancel) {
-                    Icon(Icons.Default.Close, "取消录音")
+                    if(prism) PrismIcon(PrismArt.CLOSE,19.dp,"取消录音")
+                    else if(harbor) Icon(painterResource(R.drawable.harbor_close),"取消录音",Modifier.size(20.dp))
+                    else Icon(painterResource(R.drawable.paper_close),"取消录音",Modifier.size(20.dp))
                 }
             } else IconButton(onClick = onSend, enabled = canSend, modifier = Modifier.size(48.dp)) {
                 Box(
                     modifier = Modifier.size(44.dp).background(
-                        if (canSend) colors.primary else colors.onSurface.copy(alpha = .10f), CircleShape
+                        if (canSend) deskActionColor() else colors.onSurface.copy(alpha = .10f), if(harbor) CircleShape else deskActionShape()
                     ),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        painterResource(R.drawable.assistant_send), contentDescription = "发送",
+                        painterResource(if(prism)PrismArt.SEND.resource(prismDark()) else if(harbor) R.drawable.harbor_send else R.drawable.paper_send), contentDescription = "发送",
                         modifier = Modifier.size(23.dp),
-                        tint = if (canSend) colors.onPrimary else colors.onSurface.copy(alpha = .38f)
+                        tint = if (canSend) deskOnActionColor() else colors.onSurface.copy(alpha = .38f)
                     )
                 }
             }

@@ -14,6 +14,10 @@ import androidx.compose.ui.unit.dp
     val compatible=info!=null && info.minSdk<=android.os.Build.VERSION.SDK_INT
     DeskCard("") {
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            if(isPrism())PrismIcon(PrismArt.INFO,26.dp)
+            else androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(
+                if(isHarbor()) R.drawable.harbor_update else R.drawable.paper_update),
+                null,Modifier.size(32.dp))
             Column(Modifier.weight(1f)) {
                 Text("应用更新",style=MaterialTheme.typography.titleSmall)
                 Text("v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)

@@ -1,7 +1,6 @@
 package app.mydesk.android
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -9,21 +8,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.unit.dp
-import kotlin.math.cos
-import kotlin.math.sin
 
-@Composable internal fun deskPanelShape():RoundedCornerShape=RoundedCornerShape(19.dp)
+@Composable internal fun deskPanelShape():RoundedCornerShape=RoundedCornerShape(
+    when(LocalDeskStyle.current) {DeskStyle.PRISM->14.dp;DeskStyle.HARBOR->19.dp;DeskStyle.PAPER->9.dp})
+
+@Composable internal fun deskActionShape():androidx.compose.ui.graphics.Shape = when(LocalDeskStyle.current) {
+    DeskStyle.PRISM->RoundedCornerShape(10.dp)
+    DeskStyle.PAPER->paperTab
+    DeskStyle.HARBOR->RoundedCornerShape(18.dp)
+}
 
 @Composable internal fun deskPanelColor():Color {
     val c=MaterialTheme.colorScheme
@@ -32,11 +27,12 @@ import kotlin.math.sin
 
 @Composable internal fun deskPanelBorder():BorderStroke {
     val c=MaterialTheme.colorScheme
-    val color=Color(0xFFB99A78).copy(alpha=.22f)
-    return BorderStroke(.8.dp,color)
+    if(isPrism()) return BorderStroke(1.dp,c.outlineVariant)
+    if(isHarbor()) return BorderStroke(1.dp,c.outlineVariant.copy(alpha=.58f))
+    return BorderStroke(.8.dp,paperStock().rule)
 }
 
-@Composable internal fun deskPanelElevation():Float=2f
+@Composable internal fun deskPanelElevation():Float=0f
 
 @Composable internal fun DeskThemePanel(
     modifier:Modifier=Modifier,
@@ -67,9 +63,9 @@ import kotlin.math.sin
     enabled:Boolean=true
 ) {
     val colors=MaterialTheme.colorScheme
-    val shape=RoundedCornerShape(18.dp)
-    val container=if(selected) Color(0xFF67452F) else colors.surfaceVariant
-    val foreground=if(selected) Color.White else colors.onSurface
+    val shape=deskActionShape()
+    val container=when { !selected->colors.surfaceVariant;LocalDeskStyle.current!=DeskStyle.PAPER->colors.primary;else->paperStock().slip }
+    val foreground=when { !selected->colors.onSurface;LocalDeskStyle.current!=DeskStyle.PAPER->colors.onPrimary;else->paperStock().accent }
     Surface(
         onClick=onClick,
         enabled=enabled,

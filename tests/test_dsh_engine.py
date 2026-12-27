@@ -173,6 +173,26 @@ class Jobs(unittest.IsolatedAsyncioTestCase):
             self.assertIn('自动批准',str(job['trace']))
             self.assertEqual(self.w.db.execute("select count(*) from events where notify=1").fetchone()[0],0)
 
+    async def test_image_policy_receipt_is_private_and_duplicate_request_is_not_resubmitted(self):
+        from mydesk.image_errors import ImageIssue
+        async def plan(*args,**kwargs):
+            await args[4].invoke('image_request',dict(action='generate',prompt='风景'))
+            return 'test'
+        self.run.side_effect=plan
+        request=dict(self.body,text='画一张雪山壁纸')
+        reason='生成结果未通过 OpenAI 安全审核，涉及暴力。'
+        error=ImageIssue(reason,'图片接口 HTTP 400 · 请求编号 req_aabbccdd · code=moderation_blocked')
+        with patch('mydesk.agent_media.api',side_effect=error) as generate:
+            job=await self.wait(await self.call(**request))
+            self.assertEqual('failed',job['state'])
+            self.assertEqual(reason,job['reply'])
+            self.assertIn('req_aabbccdd',job['evidence'])
+            self.assertEqual(reason,(await self.call(**request))['reply'])
+            self.assertEqual(1,generate.await_count)
+            msg=self.a.store.history('me',job['session_id'])['messages'][-1]
+            self.assertEqual(reason,msg['text'])
+            self.assertIn('moderation_blocked',msg['evidence'])
+
     async def test_no_image_call_on_rejection(self):
         async def plan(*args,**kwargs):
             await args[4].invoke('image_request',dict(action='generate',prompt='风景',quality='high'))

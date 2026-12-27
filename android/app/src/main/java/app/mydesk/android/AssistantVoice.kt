@@ -224,6 +224,7 @@ internal fun AssistantVoiceComposer(
         lifecycle.addObserver(observer)
         onDispose {
             lifecycle.removeObserver(observer)
+            model.voicePeak=0
             cancel()
         }
     }
@@ -236,7 +237,7 @@ internal fun AssistantVoiceComposer(
     }
     LaunchedEffect(capture.startedAt) {
         val start = capture.startedAt
-        if (start == 0L) return@LaunchedEffect
+        if (start == 0L) { model.voicePeak=0; return@LaunchedEffect }
         while (capture.startedAt == start) {
             val elapsed = SystemClock.elapsedRealtime() - start
             seconds = (elapsed / 1000).toInt()
@@ -248,6 +249,7 @@ internal fun AssistantVoiceComposer(
             if (capture.startedAt == start) {
                 capture.peak()?.let { peaks.add(it) }
                 recent = peaks.takeLast(9)
+                model.voicePeak = recent.lastOrNull() ?: 0
                 if (elapsed % 200 < 65) capture.refreshSuppression()
             }
         }

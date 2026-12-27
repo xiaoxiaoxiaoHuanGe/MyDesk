@@ -16,17 +16,23 @@ import kotlinx.serialization.json.JsonObject
 ) {
     val id = mail.text("id")
     val account = mail.text("account_id")
-    var detail by remember(id) {mutableStateOf<JsonObject?>(null)}
-    var failure by remember(id) {mutableStateOf("")}
-    var attempt by remember(id) {mutableIntStateOf(0)}
-    LaunchedEffect(id,account,attempt) {
+    val validity=mail.text("uidvalidity","")
+    val owner=mail.text("account_email","")
+    var detail by remember(id,validity,owner) {mutableStateOf(graph.cachedMail(mail))}
+    var failure by remember(id,validity,owner) {mutableStateOf("")}
+    var attempt by remember(id,validity,owner) {mutableIntStateOf(0)}
+    var waiting by remember(id,validity,owner) {mutableStateOf(false)}
+    LaunchedEffect(id,validity,owner,attempt) {
         failure=""
         try {
-            detail=graph.mailDetail(account,id.removePrefix("$account:"))
+            detail=detail?:graph.mailDetail(account,id.removePrefix("$account:"),validity,owner)
             graph.markSeen(listOf(mailSeenKey(mail)))
-        }
-        catch(error: CancellationException) {throw error}
+        } catch(error: CancellationException) { throw error }
         catch(error: Exception) {failure=error.message ?: "无法读取邮件正文"}
+    }
+    LaunchedEffect(id,validity,owner,attempt,detail,failure) {
+        waiting=false
+        if(detail==null && failure.isBlank()){kotlinx.coroutines.delay(240);waiting=true}
     }
     val content = detail
     DeskModalSheet(close) {
@@ -42,7 +48,11 @@ import kotlinx.serialization.json.JsonObject
                     Text(failure,color=MaterialTheme.colorScheme.error)
                     TextButton({attempt++}) {Text("重试")}
                 }
-                content==null->item {LinearProgressIndicator(Modifier.fillMaxWidth())}
+                content==null->item {
+                    Box(Modifier.fillMaxWidth().height(72.dp),contentAlignment=androidx.compose.ui.Alignment.Center) {
+                        if(waiting)CircularProgressIndicator(Modifier.size(22.dp),strokeWidth=2.dp)
+                    }
+                }
                 else->{
                     val body=content.text("body").ifBlank {"没有可显示的正文。"}
                     items(body.chunked(1500)) {part->Text(part,style=MaterialTheme.typography.bodyMedium)}

@@ -1,19 +1,16 @@
 package app.mydesk.android
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -26,108 +23,66 @@ internal fun modeTitle(id:String) = when(id) {
     else -> "观察"
 }
 
-@Composable
-internal fun EngineTitle(model: AssistantModel, enabled: Boolean, modifier: Modifier=Modifier) {
-    val selected=model.engine.text("provider","openai")
-    val colors=MaterialTheme.colorScheme
-    val chipShape=RoundedCornerShape(17.dp)
-    val chipColor=colors.tertiaryContainer
-    Row(modifier.heightIn(min=46.dp),verticalAlignment=Alignment.CenterVertically) {
-        Text("MyAgent",style=MaterialTheme.typography.titleLarge,maxLines=1)
-        Spacer(Modifier.width(5.dp))
-        Surface(onClick={model.enginePanel=true},enabled=enabled,shape=chipShape,
-            color=chipColor,border=null) {
-            Row(Modifier.padding(horizontal=7.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically) {
-                Text(modelLabel(model.engine.text("model",if(selected=="deepseek")"DeepSeek" else "OpenAI"))+" · "+effortName(model.engine.text("effort")),
-                    style=MaterialTheme.typography.labelMedium,
-                    color=colors.primary,
-                    maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f,fill=false))
-                Icon(androidx.compose.ui.res.painterResource(R.drawable.agent_down),"切换模型与线路检测",Modifier.size(16.dp))
-            }
-        }
-    }
-}
 
 @Composable
 internal fun EnginePanel(
-    data:JsonObject,busy:Boolean,error:String,choose:(String)->Unit,
-    request:(JsonObject)->Unit,dismiss:()->Unit
+    data:JsonObject,busy:Boolean,error:String,request:(JsonObject)->Unit,openAi:()->Unit,providerModel:AssistantModel?=null
 ) {
-    var advanced by remember { mutableStateOf(false) }
-    var edit by remember { mutableStateOf(false) }
-    var lines by remember { mutableStateOf(false) }
+    var edit by remember {mutableStateOf(false)}
+    var lines by remember {mutableStateOf(false)}
     var key by remember { mutableStateOf("") }
     val options=data.rows("options")
-    val ds=options.firstOrNull {it.text("id")=="deepseek"}
+    val ds=options.firstOrNull{it.text("id")=="deepseek"}
     val configured=ds?.text("configured")=="true"
-    var model by remember(ds) { mutableStateOf(ds?.text("model","deepseek-flash") ?: "deepseek-flash") }
-    val selected=data.text("provider","openai")
-    val route=data["routes"] as? JsonObject
-    var validating by remember { mutableStateOf(false) }
-    var saved by remember { mutableStateOf(false) }
+    val route=data.obj("routes")
+    var validating by remember {mutableStateOf(false)}
     LaunchedEffect(busy,data,error) {
-        if(validating && !busy) {
+        if(validating && !busy){
             validating=false
-            if(error.isEmpty() && configured) { saved=true;key="";edit=false }
+            if(error.isEmpty() && configured) {key="";edit=false}
         }
     }
-    androidx.compose.runtime.key(edit,advanced) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(10.dp)){
-            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                Text(if(edit) "DeepSeek 设置" else if(advanced)"MyAgent 设置" else "模型与线路",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
-                if(!edit && !advanced) IconButton({advanced=true},enabled=!busy){Icon(Icons.Default.Settings,"设置")}
-                IconButton({when {edit->{edit=false;key=""};advanced->advanced=false;else->dismiss()}},enabled=!busy){Icon(Icons.Default.Close,"返回")}
-            }
-            if(edit) {
-                DeskTextField(key,{ key=it },Modifier.fillMaxWidth(),label={Text("DeepSeek API Key")},
-                    placeholder={Text(if(configured) "留空沿用已保存的密钥" else "输入密钥")},
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom=16.dp),
+        verticalArrangement=Arrangement.spacedBy(12.dp)){
+        DeskThemePanel {
+            val ready=options.any{it.text("id")=="openai"&&it.text("configured")=="true"}
+            DeskSettingRow("OpenAI",if(ready)"已配置 · 地址、密钥与代理" else "添加连接",openAi,!busy,SettingsGlyphs.Password)
+            HorizontalDivider(Modifier.padding(vertical=6.dp))
+            DeskSettingRow("DeepSeek",if(configured)"已配置 · 更新密钥" else "添加连接",{edit=!edit;key=""},!busy,SettingsGlyphs.Password)
+            if(edit){
+                Spacer(Modifier.height(10.dp))
+                DeskTextField(key,{key=it},Modifier.fillMaxWidth(),label={Text("DeepSeek API Key")},
                     visualTransformation=PasswordVisualTransformation(),singleLine=true,enabled=!busy,
                     keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password))
-                DeskTextField(model,{model=it},Modifier.fillMaxWidth(),label={Text("DeepSeek 模型")},singleLine=true,enabled=!busy)
-                Text("验证时只发送测试消息。保存后仍需手动选择。",style=MaterialTheme.typography.bodySmall)
+                Spacer(Modifier.height(10.dp))
                 DeskButton({
                     validating=true
                     request(buildJsonObject {
-                        put("op","save_deepseek")
-                        put("model",model.trim())
-                        if(key.isNotBlank()) put("api_key",key.trim())
+                        put("op","save_deepseek");put("model",ds?.text("model","deepseek-flash")?:"deepseek-flash")
+                        put("api_key",key.trim())
                     })
-                },enabled=!busy && model.isNotBlank() && (configured || key.isNotBlank())) { Text("验证并保存") }
-            } else {
-                if(!advanced) {
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                    options.forEach { item ->
-                        val id=item.text("id")
-                        val ready=item.text("configured")=="true"
-                        DeskThemeChip(if(id=="deepseek")"DeepSeek" else "OpenAI",selected==id,{
-                            if(!ready && id=="deepseek") {edit=true;saved=false}
-                            else if(ready && selected!=id) choose(id)
-                        },modifier=Modifier.weight(1f),enabled=!busy && (id=="deepseek" || ready))
+                },enabled=!busy && key.isNotBlank()){Text("验证并保存")}
+            }
+        }
+        if(route.isNotEmpty()) DeskThemePanel {
+            DeskSettingRow("OpenAI 线路",if(route.text("outage")=="true")"暂时不可用" else route.text("current"),
+                {lines=!lines},!busy,SettingsGlyphs.Network)
+            if(lines) {
+                route.rows("paths").forEach { path->
+                    Row(Modifier.fillMaxWidth().padding(vertical=8.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                        Text(path.text("name"),Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
+                        Text(path.text("ms","").let {if(it.isBlank()) "未连通" else "$it ms"},style=MaterialTheme.typography.labelMedium)
                     }
                 }
-                ModelCostPanel(data,busy,request)
-                if(saved) Text("DeepSeek 验证通过，已保存",color=MaterialTheme.colorScheme.primary)
-                if(route!=null && route.isNotEmpty()) {
-                    HorizontalDivider()
-                    DeskSettingRow("OpenAI 线路", if(route.text("outage")=="true") "暂时不可用" else route.text("current"),
-                        { lines=!lines },enabled=!busy)
-                    if(lines) {
-                        route.rows("paths").forEach { r ->
-                            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween) {
-                                Text(r.text("name"),modifier=Modifier.weight(1f),style=MaterialTheme.typography.bodySmall)
-                                Text(r.text("ms","").let{ if(it.isEmpty()) "未连通" else "$it ms" },style=MaterialTheme.typography.labelMedium)
-                            }
-                        }
-                        IconButton({request(buildJsonObject { put("op","probe") })},enabled=!busy) { Icon(Icons.Default.Refresh,"重新检测") }
-                    }
-                }
-                } else {
-                    AgentPreferences(data,busy,request,configured){edit=true;saved=false}
+                IconButton({request(buildJsonObject {put("op","probe")})},enabled=!busy) {
+                    if(isPrism())PrismIcon(PrismArt.REFRESH,20.dp,"重新检测")
+                    else Icon(painterResource(if(isHarbor())R.drawable.harbor_refresh else R.drawable.paper_refresh),
+                        "重新检测",Modifier.size(20.dp))
                 }
             }
-            if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            if(error.isNotEmpty()) Text(error,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)
         }
+        if(providerModel!=null)ProviderExtras(providerModel,options,busy,request)
+        if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
     }
 }
 
@@ -137,14 +92,18 @@ internal fun JsonObject.approvalSummary():Pair<String,String> {
     return when(text("progress","")) {
         "生产脚本审批" -> ("北京 · "+field("目标：")).takeIf {field("目标：").isNotBlank()}.orEmpty() to
             ("管理员权限 · "+field("影响：").ifBlank { "可能影响线上服务和文件。" })
-        "DSH 原生工具审批" -> field("目标：").ifBlank { "允许 MyAgent 在北京主机上执行额外操作？" } to
+        "DSH 原生工具审批","Codex 原生工具审批" -> field("目标：").ifBlank { "允许 MyAgent 在北京主机上执行额外操作？" } to
             field("影响：").ifBlank { "可访问服务账号的文件，无管理员权限。" }
         else -> reply to ""
     }
 }
 
 @Composable
-internal fun DshRunControls(data:JsonObject,busy:Boolean,action:(String,Boolean,String)->Unit) {
+internal fun DshRunControls(data:JsonObject,busy:Boolean,action:(String,Boolean,String)->Unit) =
+    DshRunControls(data,busy,data.turnPhase(),action)
+
+@Composable
+internal fun DshRunControls(data:JsonObject,busy:Boolean,phase:PrismPhase,action:(String,Boolean,String)->Unit) {
     var writing by remember { mutableStateOf(false) }
     var addition by remember { mutableStateOf("") }
     val awaiting=data.text("state")=="approval"
@@ -152,7 +111,14 @@ internal fun DshRunControls(data:JsonObject,busy:Boolean,action:(String,Boolean,
     if(awaiting) {
         val summary=data.approvalSummary()
         key(decisionId) {
-            Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.prismControlSurface().fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(10.dp)) {
+                if(isPrism()) Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(9.dp)) {
+                    PrismCore(PrismPhase.Approval,30.dp)
+                    Text("等待批准",style=MaterialTheme.typography.titleSmall)
+                } else if(isHarbor()) Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                    Image(painterResource(R.drawable.harbor_agent_review),null,Modifier.size(33.dp))
+                    Text("等待批准",style=MaterialTheme.typography.titleSmall,color=MaterialTheme.colorScheme.tertiary)
+                } else PaperTaskMark(review=true)
                 Column(Modifier.fillMaxWidth().heightIn(max=170.dp).verticalScroll(rememberScrollState()),
                     verticalArrangement=Arrangement.spacedBy(6.dp)) {
                     Text(summary.first,style=MaterialTheme.typography.bodyLarge)
@@ -170,7 +136,7 @@ internal fun DshRunControls(data:JsonObject,busy:Boolean,action:(String,Boolean,
     }
     val trace=(data["trace"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.content }
     var details by remember(data.text("request_id")) { mutableStateOf(false) }
-    if(trace.isNotEmpty()) {
+    if(trace.isNotEmpty() && data.runEntries().isEmpty()) {
         DeskThemeChip("已完成 "+trace.size+" 步 · "+trace.last().substringBefore(" · ")+"  ›",false,{details=true},
             modifier=Modifier.fillMaxWidth())
         if(details) AlertDialog(onDismissRequest={details=false},shape=deskPanelShape(),containerColor=deskPanelColor(),
@@ -179,10 +145,11 @@ internal fun DshRunControls(data:JsonObject,busy:Boolean,action:(String,Boolean,
                 trace.forEachIndexed { i,line -> Text((i+1).toString()+"  "+line,style=MaterialTheme.typography.bodyMedium) }
             } },confirmButton={TextButton({details=false}){Text("返回")}})
     }
-    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            CircularProgressIndicator(Modifier.size(16.dp),strokeWidth=2.dp)
-            Text(data.text("progress","").ifBlank { "正在执行" },Modifier.weight(1f),style=MaterialTheme.typography.bodySmall,
-                maxLines=2,overflow=TextOverflow.Ellipsis)
+    Row(Modifier.prismControlSurface().fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            if(isPrism())PrismCore(phase,36.dp)
+            else if(isHarbor()) Image(painterResource(R.drawable.harbor_agent_busy),"任务进行中",Modifier.size(32.dp).harborBeacon())
+            else PaperTaskMark(review=false)
+            Box(Modifier.weight(1f)){LiveRunStatus(data)}
             DeskOutlinedButton({writing=true},enabled=!busy && data.text("state")=="running"){Text("补充")}
             DeskOutlinedButton({action("interrupt",false,"")},enabled=!busy){Text("停止")}
     }

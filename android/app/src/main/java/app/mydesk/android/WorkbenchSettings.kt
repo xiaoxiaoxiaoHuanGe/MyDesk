@@ -22,12 +22,9 @@ import kotlinx.serialization.json.*
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun WorkbenchSettings(config: JsonObject?,busy: Boolean,save: (JsonObject,()->Unit)->Unit,serverError: String="") {
     var section by remember {mutableStateOf("")}
-    DeskCard("工作台与监控") {
+    DeskThemePanel {
         DeskSettingRow("时区与历史保留","时间显示与记录保存",{section="basic"},enabled=config!=null && !busy,icon=SettingsGlyphs.Clock)
-        HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant)
-        DeskSettingRow("网络连通性","搜索与管理检测节点",{section="network"},enabled=config!=null && !busy,icon=SettingsGlyphs.Network)
     }
-    if(section=="network" && config!=null) NetworkSettings(config,busy,save,{section=""},serverError)
     if(section=="basic" && config!=null) {
         var zone by remember {mutableStateOf(config.text("timezone","Asia/Shanghai"))}
         var days by remember {mutableStateOf(config.text("history_days","90"))}
@@ -36,7 +33,7 @@ import kotlinx.serialization.json.*
             Column(Modifier.fillMaxWidth().imePadding().padding(horizontal=24.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
                 Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                     Text("时区与历史保留",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
-                    IconButton({section=""},enabled=!busy) {Icon(Icons.Default.Close,"关闭设置")}
+                    IconButton({section=""},enabled=!busy) {DeskSymbol(Icons.Default.Close,R.drawable.harbor_close,"关闭设置")}
                 }
                 LazyColumn(Modifier.heightIn(max=360.dp).testTag("settings-fields"),verticalArrangement=Arrangement.spacedBy(12.dp)) {
                     item {TimeZoneDropdown(zone,{zone=it;error=""},!busy)}
@@ -72,7 +69,7 @@ import kotlinx.serialization.json.*
                     Text("时区",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(label(value),style=MaterialTheme.typography.bodyMedium)
                 }
-                Icon(Icons.Default.ArrowDropDown,contentDescription=null)
+                if(isHarbor()) HarborDropdown() else PaperDropdown()
             }
         }
         DropdownMenu(expanded,{expanded=false},modifier=Modifier.heightIn(max=320.dp)) {

@@ -3,7 +3,6 @@ import base64
 import hashlib
 import hmac
 import json
-import re
 import secrets
 import sqlite3
 import time
@@ -26,10 +25,6 @@ class Auth:
                 CREATE TABLE IF NOT EXISTS account(username TEXT PRIMARY KEY, salt TEXT, password_hash TEXT);
                 CREATE TABLE IF NOT EXISTS sessions(id TEXT PRIMARY KEY, username TEXT, csrf TEXT, expires REAL);
                 CREATE TABLE IF NOT EXISTS keys(name TEXT PRIMARY KEY, value TEXT);
-                CREATE TABLE IF NOT EXISTS qr_logins(
-                    id TEXT PRIMARY KEY,scan_hash TEXT NOT NULL,browser_hash TEXT NOT NULL,
-                    browser TEXT NOT NULL,expires REAL NOT NULL,status TEXT NOT NULL,
-                    approver_session TEXT,username TEXT);
             ''')
             db.execute('INSERT OR IGNORE INTO keys VALUES (?,?)', ('action', secrets.token_urlsafe(48)))
             self.key = db.execute("SELECT value FROM keys WHERE name='action'").fetchone()[0].encode()
@@ -98,64 +93,6 @@ class Auth:
     def persist_session(self, session_id):
         with self.connect() as db:
             db.execute('UPDATE sessions SET expires=NULL WHERE id=? AND expires>?',(session_id,time.time()))
-
-    def start_qr(self, browser):
-        identifier,scan,browser_secret=secrets.token_hex(16),secrets.token_urlsafe(32),secrets.token_urlsafe(32)
-        with self.connect() as db:
-            db.execute('BEGIN IMMEDIATE')
-            db.execute('DELETE FROM qr_logins WHERE expires<=?',(time.time(),))
-            if db.execute('SELECT COUNT(*) FROM qr_logins').fetchone()[0]>=2048:
-                raise ValueError('登录请求过多，请稍后重试')
-            db.execute('INSERT INTO qr_logins VALUES (?,?,?,?,?,?,NULL,NULL)',
-                       (identifier,self._hash(scan),self._hash(browser_secret),browser,time.time()+120,'waiting'))
-        return identifier,scan,browser_secret
-
-    def _scan_request(self, db, identifier, token):
-        if not isinstance(identifier,str) or not re.fullmatch(r'[a-f0-9]{32}',identifier) or not isinstance(token,str) or len(token)>128:
-            raise ValueError('二维码无效，请扫描 MyDesk 登录二维码')
-        row=db.execute('SELECT * FROM qr_logins WHERE id=?',(identifier,)).fetchone()
-        if not row or row['expires']<=time.time() or row['status'] not in ('waiting','scanned') or not hmac.compare_digest(row['scan_hash'],self._hash(token)):
-            raise ValueError('二维码已失效，请在电脑上刷新')
-        return row
-
-    def preview_qr(self, identifier, token, session):
-        with self.connect() as db:
-            db.execute('BEGIN IMMEDIATE')
-            row=self._scan_request(db,identifier,token)
-            if row['approver_session'] and row['approver_session']!=session['id']:
-                raise ValueError('二维码已由其他设备扫描，请刷新')
-            db.execute("UPDATE qr_logins SET status='scanned',approver_session=?,username=? WHERE id=?",
-                       (session['id'],session['username'],identifier))
-            return {'browser':row['browser'],'expires_in':max(0,int(row['expires']-time.time()))}
-
-    def confirm_qr(self, identifier, token, session, approve):
-        if type(approve) is not bool:
-            raise ValueError('请确认是否允许电脑登录')
-        with self.connect() as db:
-            db.execute('BEGIN IMMEDIATE')
-            row=self._scan_request(db,identifier,token)
-            if row['status']!='scanned' or row['approver_session']!=session['id']:
-                return False
-            db.execute('UPDATE qr_logins SET status=? WHERE id=?',('approved' if approve else 'rejected',identifier))
-            return True
-
-    def poll_qr(self, identifier, browser_secret):
-        with self.connect() as db:
-            db.execute('BEGIN IMMEDIATE')
-            row=db.execute('SELECT * FROM qr_logins WHERE id=?',(identifier,)).fetchone()
-            if not browser_secret or len(browser_secret)>128 or (row and not hmac.compare_digest(row['browser_hash'],self._hash(browser_secret))):
-                raise PermissionError('请使用显示该二维码的浏览器登录')
-            if not row or row['expires']<=time.time():
-                return 'expired',None
-            if row['status']=='approved':
-                approver=db.execute('SELECT 1 FROM sessions WHERE id=? AND expires IS NULL',(row['approver_session'],)).fetchone()
-                if not approver:
-                    db.execute("UPDATE qr_logins SET status='expired' WHERE id=?",(identifier,))
-                    return 'expired',None
-                result=self._issue_session(db,row['username'])
-                db.execute("UPDATE qr_logins SET status='used' WHERE id=?",(identifier,))
-                return 'approved',(row['username'],*result)
-            return row['status'],None
 
     def revoke(self, session_id):
         with self.connect() as db:

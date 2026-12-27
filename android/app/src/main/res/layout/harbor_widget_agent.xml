@@ -1,0 +1,24 @@
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/agent_widget" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/widget_background" android:clipToOutline="true">
+    <ImageView android:id="@+id/harbor_agent_base" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:importantForAccessibility="no" android:scaleType="fitXY" android:src="@drawable/widget_background" />
+    <ImageView android:id="@+id/harbor_water" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:importantForAccessibility="no" android:scaleType="centerCrop" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent"
+        android:orientation="horizontal" android:paddingHorizontal="5dp" android:gravity="center_vertical">
+        <LinearLayout android:id="@+id/agent_write" android:background="@drawable/harbor_tap" android:layout_width="0dp" android:layout_height="match_parent"
+            android:layout_weight="1" android:contentDescription="打开 MyAgent 对话" android:gravity="center">
+            <ImageView android:id="@+id/harbor_emblem" android:layout_width="24dp" android:layout_height="24dp"
+            android:layout_marginEnd="3dp" android:importantForAccessibility="no" android:scaleType="fitCenter" />
+            <TextView android:id="@+id/harbor_agent_title" android:layout_width="wrap_content" android:layout_height="match_parent"
+                android:gravity="center" android:text="MyAgent" android:maxLines="1" android:textStyle="bold"
+                android:autoSizeTextType="uniform" android:autoSizeMinTextSize="10sp"
+                android:autoSizeMaxTextSize="16sp" android:autoSizeStepGranularity="1sp" />
+        </LinearLayout>
+        <TextView android:id="@+id/harbor_rule" android:layout_width="1dp" android:layout_height="22dp"
+            android:importantForAccessibility="no" />
+        <ImageView android:id="@+id/agent_speak" android:background="@drawable/harbor_tap" android:layout_width="40dp" android:layout_height="40dp"
+            android:padding="5dp" android:src="@drawable/harbor_mic" android:contentDescription="MyAgent 语音输入" />
+    </LinearLayout>
+</FrameLayout>

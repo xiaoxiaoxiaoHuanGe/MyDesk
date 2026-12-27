@@ -200,7 +200,6 @@ def mail_body_text(raw):
 
 
 def fetch_mail_body(config, uid, validity):
-    limit = 262144
     with mail_connection(config) as client:
         client.login(config['username'], config['password'])
         status, _ = client.select(config.get('mailbox','INBOX'),readonly=True)
@@ -208,21 +207,26 @@ def fetch_mail_body(config, uid, validity):
             raise ValueError('无法打开邮件文件夹')
         if not validity or mail_uidvalidity(client) != validity:
             raise LookupError('邮件列表已变化，请同步后再试')
-        status, data = client.uid('fetch',uid,f'(RFC822.SIZE BODY.PEEK[]<0.{limit}>)')
-        if status != 'OK':
-            raise ValueError('无法获取邮件正文')
-        for part in data:
-            if isinstance(part,tuple):
-                raw = part[1][:limit]
-                size = re.search(rb'RFC822\.SIZE (\d+)',part[0])
-                body = mail_body_text(raw)
-                return {'body':body[:40000], 'truncated':len(body)>40000 or len(raw)==limit
-                        or bool(size and int(size[1])>len(raw))}
-        raise LookupError('这封邮件已不在收件箱')
+        return _preview_body(client,uid)
 
 
-def poll_mail(config):
-    """Read-only inbox headers for the workbench."""
+def _preview_body(client,uid):
+    limit = 262144
+    status, data = client.uid('fetch',uid,f'(RFC822.SIZE BODY.PEEK[]<0.{limit}>)')
+    if status != 'OK':
+        raise ValueError('无法获取邮件正文')
+    for part in data:
+        if isinstance(part,tuple):
+            raw = part[1][:limit]
+            size = re.search(rb'RFC822\.SIZE (\d+)',part[0])
+            body = mail_body_text(raw)
+            return {'body':body[:40000], 'truncated':len(body)>40000 or len(raw)==limit
+                    or bool(size and int(size[1])>len(raw))}
+    raise LookupError('这封邮件已不在收件箱')
+
+
+def poll_mail(config, preload=None):
+    """Fetch the list first, then warm only missing previews on this read-only connection."""
     with mail_connection(config) as client:
         client.login(config['username'], config['password'])
         status, _ = client.select(config.get('mailbox', 'INBOX'), readonly=True)
@@ -236,14 +240,28 @@ def poll_mail(config):
         status, unread = client.uid('search', None, 'UNSEEN')
         if status != 'OK':
             raise ValueError('无法获取未读数量')
-        items = []
+        items, candidates = [], []
+        fields = ('RFC822.SIZE ' if preload else '') + 'FLAGS INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)]'
         for uid in reversed(uids):
-            status, data = client.uid('fetch', uid, '(FLAGS INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])')
+            status, data = client.uid('fetch', uid, '('+fields+')')
             if status != 'OK':
                 raise ValueError('无法获取邮件标题')
             for part in data:
                 if isinstance(part, tuple):
                     items.append({**parse_mail(part[1], part[0], uid.decode()),'uidvalidity':validity})
+                    size = re.search(rb'RFC822\.SIZE (\d+)',part[0],re.I)
+                    if size and int(size[1]) <= 262144:
+                        candidates.append(uid.decode())
+                    break
+        if preload and validity:
+            cache,scope,now = preload
+            for identifier in candidates:
+                try:
+                    key = cache.key(scope,validity,identifier)
+                    if cache.read(key,now) is None:
+                        cache.put(scope,key,_preview_body(client,identifier),now)
+                except Exception:
+                    # Optional prefetch must not turn a good header sync into an outage.
                     break
         return {'items': items, 'unread': len(unread[0].split())}
 

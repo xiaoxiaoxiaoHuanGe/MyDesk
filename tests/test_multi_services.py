@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from datetime import datetime, timezone
 from unittest.mock import patch
+from uuid import uuid4
 
 from aiohttp import ClientSession, web
 from mydesk.config import Settings
@@ -47,9 +48,10 @@ class MultiServiceSettingsTests(unittest.TestCase):
             s=Settings(Path(directory)/'settings.json')
             s.update({'gmail_accounts':{'one':mailbox('one')},'server_sources':{'one':panel('one','https://one.example.com')}})
             before=s.path.read_bytes()
+            userinfo = f'user:{uuid4().hex}'
             invalid=[{'gmail_accounts':{'one':mailbox('one'),'two':mailbox('one')}},
                      {'server_sources':{'one':panel('one','https://one.example.com'),'two':panel('two','https://one.example.com/')}},
-                     {'server_sources':{'one':panel('one','https://user:password@example.com')}},
+                     {'server_sources':{'one':panel('one',f'https://{userinfo}@example.com')}},
                      {'server_sources':{'one':{**s.public()['server_sources']['one'],'url':'https://other.example.com'}}},
                      {'gmail_accounts':{'one':{**s.public()['gmail_accounts']['one'],'username':'other@gmail.com'}}}]
             for value in invalid:
@@ -62,7 +64,7 @@ class MultiServiceRuntimeTests(unittest.IsolatedAsyncioTestCase):
             async with ClientSession() as session:
                 config={'network':{'enabled':False},'gmail_accounts':{'one':mailbox('one'),'two':mailbox('two')}}
                 rt=Runtime(Desk(Path(directory)/'desk.db'),config,session,None)
-                def fake_poll(spec):
+                def fake_poll(spec,preload=None):
                     if spec['username']=='two@gmail.com':raise ValueError('two-secret private failure')
                     return {'unread':3,'items':[dict(id='7',subject='标题',sender='发件人',received_at=NOW.isoformat(),unread=True)]}
                 with patch('mydesk.runtime.poll_mail',fake_poll):

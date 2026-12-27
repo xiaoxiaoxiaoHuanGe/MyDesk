@@ -6,7 +6,6 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.res.Configuration
 import android.widget.RemoteViews
 import androidx.compose.ui.graphics.toArgb
 import androidx.work.CoroutineWorker
@@ -37,14 +36,14 @@ internal fun desktopAction(intent:Intent):String? {
 internal data class WidgetSummary(
     val theme:String, val authenticated:Boolean,
     val quote:String, val credit:String="", val pending:String="—",
-    val mail:String="—", val notices:String="—"
+    val mail:String="—", val notices:String="—", val style:DeskStyle=DeskStyle.PAPER
 )
 
 internal fun widgetSummary(state:HomeState,now:Instant):WidgetSummary {
     if(!state.ready || !state.authenticated) {
-        return WidgetSummary(state.theme,false,"请登录 MyDesk")
+        return WidgetSummary(state.theme,false,"请登录 MyDesk",style=state.style)
     }
-    val snapshot=state.snapshot ?: return WidgetSummary(state.theme,true,"等待工作台同步")
+    val snapshot=state.snapshot ?: return WidgetSummary(state.theme,true,"等待工作台同步",style=state.style)
     val quote=state.previewVerse ?: snapshot.obj("daily_quote")
     val due=state.reminders.filter {reminder->
         reminder.status in setOf("pending","snoozed") &&
@@ -70,21 +69,21 @@ internal fun widgetSummary(state:HomeState,now:Instant):WidgetSummary {
         quote.text("text","").ifBlank {"把今天的事情，安静地安排好。"},
         listOf(quote.text("author",""),quote.text("source","")).filter(String::isNotBlank)
             .distinct().joinToString(" · "),
-        pending.toString(),unread,snapshot.obj("inbox").text("unread","0")
+        pending.toString(),unread,snapshot.obj("inbox").text("unread","0"),state.style
     )
 }
 
 internal data class WidgetIp(val text:String,val time:Instant)
 
 internal fun widgetViews(context:Context,model:WidgetSummary,network:WidgetIp?):RemoteViews {
-    val dark=model.theme=="dark" || (model.theme=="system" &&
-        context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK==Configuration.UI_MODE_NIGHT_YES)
-    val colors=deskColors(dark)
+    val layered=model.style!=DeskStyle.PAPER
+    val dark=context.widgetNight(model.theme)
+    val colors=styleColors(model.style,dark)
     val accent=colors.primary.toArgb()
     val muted=colors.onSurfaceVariant.toArgb()
     val current=network.takeIf {model.authenticated}
     val flags=PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-    val views=RemoteViews(context.packageName,R.layout.desk_widget)
+    val views=RemoteViews(context.packageName,if(layered) R.layout.harbor_widget_overview else R.layout.desk_widget)
     fun label(id:Int,value:String,color:Int) {
         views.setTextViewText(id,value)
         views.setTextColor(id,color)
@@ -98,7 +97,11 @@ internal fun widgetViews(context:Context,model:WidgetSummary,network:WidgetIp?):
     }
     views.setInt(R.id.widget_backdrop,"setColorFilter",colors.surface.toArgb())
     views.setInt(R.id.widget_backdrop,"setImageAlpha",255)
-    views.setInt(R.id.widget_world,"setColorFilter",accent)
+    if(layered) views.layeredArt(model.style,dark,R.drawable.harbor_widget_overview,PrismArt.HOME,PrismArt.BANNER)
+    else {
+        views.paperArtwork(dark,R.drawable.paper_widget_overview)
+        link(R.id.paper_stamp,"home")
+    }
     views.setInt(R.id.widget_refresh,"setColorFilter",accent)
     views.setInt(R.id.widget_separator,"setBackgroundColor",colors.outlineVariant.toArgb())
     label(R.id.widget_quote,model.quote.take(200),colors.onSurface.toArgb())
@@ -151,7 +154,7 @@ class DeskWidget:AppWidgetProvider() {
             ReminderWidgets.observe(graph)
             graph.scope.launch {
                 graph.state.filter { it.ready }.map {
-                    Triple(it.authenticated,it.theme,it.snapshot?.obj("feeds")?.obj("delta"))
+                    listOf(it.authenticated,it.style,it.theme,it.snapshot?.obj("feeds")?.obj("delta"))
                 }.distinctUntilChanged().collect { DeltaWidget.render(graph) }
             }
             // Also runs when Android sends MY_PACKAGE_REPLACED to RescheduleReceiver.

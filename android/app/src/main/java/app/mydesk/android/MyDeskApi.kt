@@ -7,7 +7,6 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Cookie
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import kotlinx.serialization.json.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -20,15 +19,6 @@ class MyDeskApi(val base: String, val vault: SessionVault, client: OkHttpClient 
         val result=request("/api/login","POST",buildJsonObject { put("username",username); put("password",password);put("client","android") }).jsonObject
         vault.csrf=result.text("csrf", "")
         return result
-    }
-    suspend fun previewQrLogin(raw: String): QrLoginPreview {
-        val code=QrLoginCode.parse(raw,base)
-        val result=request("/api/qr-login/preview","POST",buildJsonObject {put("id",code.id);put("token",code.token)}).jsonObject
-        return QrLoginPreview(code,result.text("browser","电脑浏览器"),result["expires_in"]?.jsonPrimitive?.intOrNull ?: 0)
-    }
-    suspend fun confirmQrLogin(code: QrLoginCode,approve: Boolean) {
-        require(code.server.toHttpUrl()==base.toHttpUrl()) {"服务器已切换，请重新扫码"}
-        request("/api/qr-login/confirm","POST",buildJsonObject {put("id",code.id);put("token",code.token);put("approve",approve)})
     }
     suspend fun request(path: String, method: String="GET", body: JsonElement?=null): JsonElement = withContext(Dispatchers.IO) {
         require(path.startsWith("/api/") && !path.contains(".."))

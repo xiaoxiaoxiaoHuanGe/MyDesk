@@ -9,8 +9,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
@@ -28,8 +26,14 @@ import androidx.compose.ui.text.font.FontWeight
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal=24.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(16.dp)) {
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                 Text("提醒详情",modifier=Modifier.weight(1f).semantics {heading()},style=MaterialTheme.typography.titleMedium)
-                if(onEdit!=null) IconButton({onEdit(true)},enabled=!busy){Icon(painterResource(R.drawable.agent_edit),"编辑提醒")}
-                IconButton({scope.launch {sheet.hide();onDismiss()}},modifier=Modifier.size(48.dp)) {Icon(Icons.Default.Close,contentDescription="关闭详情")}
+                if(onEdit!=null) IconButton({onEdit(true)},enabled=!busy){
+                    Icon(painterResource(if(isHarbor())R.drawable.harbor_new_chat else R.drawable.paper_edit),"编辑提醒",
+                        Modifier.size(21.dp))
+                }
+                IconButton({scope.launch {sheet.hide();onDismiss()}},modifier=Modifier.size(48.dp)) {
+                    if(isHarbor()) Icon(painterResource(R.drawable.harbor_close),"关闭详情",Modifier.size(20.dp))
+                    else Icon(painterResource(R.drawable.paper_close),"关闭详情",Modifier.size(20.dp))
+                }
             }
             Surface(shape=deskPanelShape(),color=deskPanelColor(),border=deskPanelBorder(),shadowElevation=deskPanelElevation().dp,modifier=Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {

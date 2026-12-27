@@ -25,17 +25,17 @@ class AgentManagementTest {
         {
           "mode":"仅观察", "paused":false, "online":true, "updated_at":"2026-10-21T08:30:00Z",
           "budget":50, "usage":3, "brief":false, "brief_time":"08:00", "quiet_start":"22:00", "quiet_end":"07:00",
-          "policies":[{"id":"p1","name":"示例签到","detail":"仅重试该账号","enabled":false,"available":true}],
+          "policies":[{"id":"p1","name":"示例签到","detail":"仅重试该账号","enabled":true,"available":true}],
           "events":[{"id":"e1","title":"检查站点","detail":"核实异常","status":"等待确认","approval":true}],
           "memories":[], "hosts":[], "tools":["服务器"]
         }
     """).jsonObject
 
-    private fun show(focus: String = "", legacy: Boolean = false) {
+    private fun show(focus: String = "", legacy: Boolean = false, page:String=if(focus.isBlank()) CONTROL else OP_DETAIL) {
         compose.setContent {
             MaterialTheme {
                 AgentManagementPage(
-                    zone = "Asia/Shanghai", operationId = focus, ask = {}, open = {},
+                    zone = "Asia/Shanghai", operationId = focus, navigate = {}, open = {}, page=page,
                     request = {
                         requests += it
                         if (legacy) throw ApiError(404, "unknown action")
@@ -48,16 +48,15 @@ class AgentManagementTest {
     }
 
     @Test fun policyOnlyChangesAfterReadingTargetAndConfirming() {
-        show()
-        compose.onNodeWithText("权限").performClick()
-        compose.onNodeWithText("授权").performClick()
+        show(page=POLICIES)
+        compose.onNodeWithText("撤销授权").performClick()
         compose.onNodeWithText("取消").performClick()
         assertEquals("status", requests.single().text("op"))
-        compose.onNodeWithText("授权").performClick()
-        compose.onNodeWithText("确认授权").performClick()
+        compose.onNodeWithText("撤销授权").performClick()
+        compose.onNodeWithText("确认撤销").performClick()
         compose.waitForIdle()
         assertEquals(2, requests.size)
-        assertEquals(buildJsonObject { put("op", "policy"); put("id", "p1"); put("enabled", true) }, requests.last())
+        assertEquals(buildJsonObject { put("op", "policy"); put("id", "p1"); put("enabled", false) }, requests.last())
     }
 
     @Test fun operationLinkOpensTheCorrespondingRecordAndApprovesOnlyThatRequest() {
@@ -87,16 +86,13 @@ class AgentManagementTest {
         assertEquals(listOf("status", "status"), requests.map { it.text("op") })
     }
 
-    @Test fun changingDailyLimitOnlySendsWhatWasEdited() {
+    @Test fun noDailyLimitFormOrBriefUnderSafety() {
         show()
-        compose.onNodeWithText("偏好").performClick()
-        val limit = compose.onNode(hasText("每日模型调用上限") and hasSetTextAction())
-        limit.performTextReplacement("2")
-        compose.onNodeWithText("保存设置").performClick()
-        compose.waitForIdle()
-        assertEquals(buildJsonObject { put("op", "settings"); put("budget", 2) }, requests.last())
+        compose.onNodeWithText("已授权的操作").assertExists()
+        compose.onNodeWithText("每日模型调用上限").assertDoesNotExist()
+        compose.onNodeWithText("每日简报").assertDoesNotExist()
+        assertEquals("status",requests.single().text("op"))
     }
-
     @Test fun evidenceStartsCollapsedAndOpensOnlyTheReceivedOperation() {
         var opened = ""
         compose.setContent {

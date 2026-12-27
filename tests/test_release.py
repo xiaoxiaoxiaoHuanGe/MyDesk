@@ -9,6 +9,43 @@ from build_release import build
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_prism_both_modes_are_in_source_archive(self):
+        root = Path(__file__).resolve().parents[1]
+        resources = root / 'android/app/src/main/res/drawable-nodpi'
+        art = sorted(resources.glob('prism_*.webp'))
+        for mode in ('day', 'night'):
+            self.assertIn(resources / f'prism_banner_{mode}.webp', art)
+        with tempfile.TemporaryDirectory() as directory:
+            with zipfile.ZipFile(build(Path(directory)/'release.zip')) as package:
+                for asset in art:
+                    name = 'mydesk/' + asset.relative_to(root).as_posix()
+                    self.assertIn(name, package.namelist(), name)
+                    self.assertEqual(asset.read_bytes(), package.read(name))
+
+    def test_paper_art_is_in_source_archive(self):
+        root = Path(__file__).resolve().parents[1]
+        resources = root / 'android/app/src/main/res/drawable-nodpi'
+        art = sorted(resources.glob('paper_*.webp'))
+        self.assertIn(resources / 'paper_nav_agent_night.webp', art)
+        with tempfile.TemporaryDirectory() as directory:
+            with zipfile.ZipFile(build(Path(directory)/'release.zip')) as package:
+                for asset in art:
+                    name = 'mydesk/' + asset.relative_to(root).as_posix()
+                    self.assertTrue(name in package.namelist(), name)
+                    self.assertEqual(asset.read_bytes(), package.read(name))
+
+    def test_harbor_drawables_are_in_source_archive(self):
+        root = Path(__file__).resolve().parents[1]
+        resources = root / 'android/app/src/main/res/drawable-nodpi'
+        assets = list(resources.glob('harbor_*.webp'))
+        self.assertIn(resources / 'harbor_home_night.webp', assets)
+        with tempfile.TemporaryDirectory() as directory:
+            with zipfile.ZipFile(build(Path(directory)/'release.zip')) as package:
+                for asset in assets:
+                    name = 'mydesk/' + asset.relative_to(root).as_posix()
+                    self.assertTrue(name in package.namelist(), name)
+                    self.assertEqual(asset.read_bytes(), package.read(name))
+
     def test_release_includes_redistribution_notices_and_project_identity(self):
         with tempfile.TemporaryDirectory() as directory:
             with zipfile.ZipFile(build(Path(directory)/'release.zip')) as package:

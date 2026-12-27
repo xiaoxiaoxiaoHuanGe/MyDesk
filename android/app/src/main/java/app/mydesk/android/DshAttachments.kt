@@ -13,8 +13,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -134,7 +132,11 @@ internal fun DshAttachments(model: AssistantModel, enabled: Boolean) {
     val photos=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){ choose(it,true) }
     val documents=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){ choose(it,false) }
     Box {
-        IconButton(onClick={menu=true},enabled=enabled) { Icon(Icons.Default.Add,"新对话与附件") }
+        IconButton(onClick={menu=true},enabled=enabled) {
+            if(isPrism()) PrismIcon(PrismArt.ADD,21.dp,"新对话与附件")
+            else if(isHarbor()) Icon(androidx.compose.ui.res.painterResource(R.drawable.harbor_add),"新对话与附件",Modifier.size(21.dp))
+            else Icon(androidx.compose.ui.res.painterResource(R.drawable.paper_add),"新对话与附件",Modifier.size(21.dp))
+        }
         DropdownMenu(expanded=menu,onDismissRequest={menu=false}) {
             DropdownMenuItem(text={Text("新对话")},onClick={menu=false;model.clear()})
             DropdownMenuItem(text={Text("附加图片")},enabled=model.engine.text("provider")=="openai",

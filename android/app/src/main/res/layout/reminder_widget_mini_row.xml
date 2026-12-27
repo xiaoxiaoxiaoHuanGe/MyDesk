@@ -1,0 +1,28 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+    android:orientation="vertical">
+    <TextView android:id="@+id/rw_divider" android:layout_width="match_parent"
+        android:layout_height="1dp" android:importantForAccessibility="no" android:alpha=".75"/>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_weight="1.06" android:orientation="horizontal" android:gravity="bottom">
+        <TextView android:id="@+id/rw_time"
+            android:layout_width="0dp" android:layout_weight="1.32" android:layout_height="match_parent"
+            android:gravity="bottom|start" android:includeFontPadding="false"
+            android:textStyle="bold" android:fontFeatureSettings="tnum" android:maxLines="1"
+            android:autoSizeTextType="uniform" android:autoSizeMinTextSize="9dp"
+            android:autoSizeMaxTextSize="16sp" android:autoSizeStepGranularity=".5dp"/>
+        <TextView android:id="@+id/rw_day" android:layout_width="0dp"
+            android:layout_weight="1" android:layout_height="match_parent"
+            android:gravity="bottom|end" android:includeFontPadding="false"
+            android:paddingBottom="1dp" android:maxLines="1"
+            android:autoSizeTextType="uniform" android:autoSizeMinTextSize="8dp"
+            android:autoSizeMaxTextSize="11sp" android:autoSizeStepGranularity=".5dp"/>
+    </LinearLayout>
+    <TextView android:id="@+id/rw_text" android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_weight="1" android:maxLines="1" android:ellipsize="end" android:gravity="start|top"
+        android:paddingTop="1dp" android:includeFontPadding="false"
+        android:autoSizeTextType="uniform" android:autoSizeMinTextSize="9dp"
+        android:autoSizeMaxTextSize="13sp" android:autoSizeStepGranularity=".5dp"/>
+    <TextView android:id="@+id/rw_done" android:layout_width="0dp" android:layout_height="0dp"
+        android:visibility="gone" android:importantForAccessibility="no"/>
+</LinearLayout>

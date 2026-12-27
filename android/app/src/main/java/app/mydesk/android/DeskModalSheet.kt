@@ -39,6 +39,8 @@ internal fun DeskModalSheet(
     modifier: Modifier = Modifier,
     sheetState: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     dragDismissEnabled: Boolean = true,
+    containerColor: androidx.compose.ui.graphics.Color = deskPanelColor(),
+    secure:Boolean=false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val scope=rememberCoroutineScope()
@@ -104,8 +106,11 @@ internal fun DeskModalSheet(
         modifier = modifier.offset {IntOffset(0,dragOffset.roundToInt())}.nestedScroll(bodyScroll),
         sheetState = sheetState,
         sheetGesturesEnabled = false,
+        properties = androidx.compose.material3.ModalBottomSheetProperties(
+            securePolicy=if(secure)androidx.compose.ui.window.SecureFlagPolicy.SecureOn else androidx.compose.ui.window.SecureFlagPolicy.Inherit,
+            shouldDismissOnBackPress=dragDismissEnabled,shouldDismissOnClickOutside=dragDismissEnabled),
         shape=deskPanelShape(),
-        containerColor=deskPanelColor(),
+        containerColor=containerColor,
         contentColor=MaterialTheme.colorScheme.onSurface,
         scrimColor=MaterialTheme.colorScheme.scrim.copy(alpha=.42f),
         tonalElevation=0.dp,

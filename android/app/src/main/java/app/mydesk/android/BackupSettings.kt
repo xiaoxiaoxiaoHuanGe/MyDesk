@@ -56,7 +56,7 @@ import kotlinx.serialization.json.*
         Column(Modifier.fillMaxWidth().imePadding().padding(horizontal=24.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                 Text(when(state.stage) {"export"->"导出备份";"import"->"导入备份";"preview"->"恢复预览";else->"备份与恢复"},Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
-                IconButton({showing=false;model.close()},enabled=!state.busy) {Icon(Icons.Default.Close,"关闭备份与恢复")}
+                IconButton({showing=false;model.close()},enabled=!state.busy) {DeskSymbol(Icons.Default.Close,R.drawable.harbor_close,"关闭备份与恢复")}
             }
             LazyColumn(Modifier.fillMaxWidth().heightIn(max=440.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
                 if(state.stage=="home") {

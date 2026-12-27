@@ -20,6 +20,16 @@ REMINDERS = '''SELECT r.id,r.title,r.remind_at,r.status,r.created_at,r.completed
               LEFT JOIN reminder_recurrence recurrence ON recurrence.reminder_id=r.id'''
 
 
+def run_key(task_id, event_id, row_id):
+    # GitHub may send queued, running, pending details and completed for one attempt.
+    # Never group independent events on timestamps, titles, or a shared workflow name.
+    if task_id.startswith('github.') and event_id.startswith(task_id+'.'):
+        suffix=event_id[len(task_id)+1:]
+        if re.fullmatch(r'(?:[0-9a-f]{16}\.)?\d+\.\d+\.(?:completed|pending_details|in_progress|queued|waiting|pending|requested)',suffix):
+            return suffix.rsplit('.',1)[0]
+    return str(row_id)
+
+
 def instant(value):
     result = datetime.fromisoformat(value.replace('Z', '+00:00')) if isinstance(value, str) else value
     if not isinstance(result, datetime) or result.tzinfo is None:
@@ -305,6 +315,47 @@ class Desk:
         with self.connect() as db:
             return db.execute('SELECT 1 FROM task_events WHERE event_id=?',(event_id,)).fetchone() is not None
 
+    def task_page(self, task_id, page=1, status='all', anchor=None, *, binding=None, verified=None):
+        """Page retained runs, pinned to an insertion watermark even with equal timestamps."""
+        if not isinstance(task_id,str) or not re.fullmatch(r'[a-zA-Z0-9_.-]{1,100}', task_id):
+            raise ValueError('请指定有效的任务')
+        if type(page) is not int or not 1<=page<=10000000 or status not in ('all','success','failed','other'):
+            raise ValueError('任务页码或筛选条件不正确')
+        if anchor is not None and (type(anchor) is not int or not 0<=anchor<2**63):
+            raise ValueError('任务历史快照无效')
+        with self.connect() as db:
+            db.execute('BEGIN')
+            if anchor is None:
+                anchor=db.execute('SELECT coalesce(max(id),0) FROM task_events WHERE task_id=?',(task_id,)).fetchone()[0]
+            db.create_function('run_key',3,run_key,deterministic=True)
+            db.create_function('effective_status',2,
+                lambda event,state: 'success' if verified and state in ('unknown','success') and
+                    event.rsplit('.',1)[0]+'.' in verified else state)
+            scope = "task_id=? AND id<=?"
+            params = [task_id,anchor]
+            if binding:
+                scope+=' AND ('+' OR '.join('instr(event_id,?)=1' for _ in binding)+')'
+                params.extend(binding)
+            view=("WITH versions AS (SELECT id,task_name,timestamp,event_id,message,status,source, "
+                  "row_number() OVER (PARTITION BY run_key(task_id,event_id,id) ORDER BY timestamp DESC,id DESC) n "
+                  "FROM task_events WHERE "+scope+"), runs AS (SELECT id,task_name,timestamp,event_id,message,"
+                  "effective_status(event_id,status) result,source FROM versions WHERE n=1) ")
+            where={'all':'', 'success':" WHERE result='success'", 'failed':" WHERE result='failed'",
+                   'other':" WHERE result NOT IN ('failed','success')"}[status]
+            total=db.execute(view+'SELECT count(*) FROM runs'+where,params).fetchone()[0]
+            pages=(total+19)//20
+            page=min(page,max(1,pages))
+            rows=db.execute(view+'SELECT * FROM runs'+where+' ORDER BY timestamp DESC,id DESC LIMIT 20 OFFSET ?',
+                            [*params,(page-1)*20])
+            entries=[]
+            for row in rows:
+                message=row['message']
+                if verified and row['result']=='success':
+                    message=verified.get(row['event_id'].rsplit('.',1)[0]+'.',message)
+                entries.append(dict(id=row['id'],task_id=task_id,task_name=row['task_name'],
+                    status=row['result'],message=message,timestamp=row['timestamp'],source=row['source']))
+            return dict(task_id=task_id,items=entries,total=total,pages=pages,page=page,anchor=anchor,status=status)
+
     def task_history(self, limit=100, before=None, task_id=None):
         if type(limit) is not int or not 1 <= limit <= 200:
             raise ValueError('历史条数必须为 1–200')
@@ -380,7 +431,12 @@ class Desk:
             self._roll_repeats(db, now)
             reminder_version=db.execute('SELECT version FROM reminder_clock WHERE id=1').fetchone()[0]
             reminders = [reminder_dict(r) for r in db.execute(REMINDERS+" WHERE status IN ('pending','snoozed','paused') ORDER BY remind_at")]
-            tasks = [dict(r) for r in db.execute('SELECT e.* FROM task_events e WHERE e.id=(SELECT t.id FROM task_events t WHERE t.task_id=e.task_id ORDER BY timestamp DESC,id DESC LIMIT 1) ORDER BY task_id')]
+            db.create_function('run_key',3,run_key,deterministic=True)
+            tasks = [dict(r) for r in db.execute(
+                'WITH totals AS (SELECT task_id,count(DISTINCT run_key(task_id,event_id,id)) AS run_count '
+                'FROM task_events GROUP BY task_id) SELECT e.*,totals.run_count FROM totals JOIN task_events e '
+                'ON e.id=(SELECT t.id FROM task_events t WHERE t.task_id=totals.task_id ORDER BY timestamp DESC,id DESC LIMIT 1) '
+                'ORDER BY e.task_id')]
             feeds = {r['name']: {'data': json.loads(r['data']), 'updated_at': r['updated_at'],
                      'stale': (now - instant(r['updated_at'])).total_seconds() > stale_seconds} for r in db.execute('SELECT * FROM feeds')}
             job = db.execute('SELECT * FROM jobs ORDER BY created_at DESC, rowid DESC LIMIT 1').fetchone()
@@ -392,7 +448,7 @@ class Desk:
         for task_id, config in (expected_tasks or {}).items():
             task = by_id.get(task_id)
             if task is None:
-                task = dict(task_id=task_id, task_name=config.get('name', task_id), status='unknown', message='尚未收到执行结果', timestamp=None)
+                task = dict(task_id=task_id, task_name=config.get('name', task_id), run_count=0, status='unknown', message='尚未收到执行结果', timestamp=None)
                 tasks.append(task)
             elif (now - instant(task['timestamp'])).total_seconds() > config.get('max_age_hours', 36) * 3600:
                 task.update(status='unknown', message='超过预期时间未收到新结果')

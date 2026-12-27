@@ -6,7 +6,7 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.res.Configuration
+import android.view.View
 import android.widget.RemoteViews
 import androidx.compose.ui.graphics.toArgb
 import androidx.work.*
@@ -51,13 +51,29 @@ open class DeltaWidget:AppWidgetProvider() {
         internal fun views(ctx:Context,state:HomeState,kind:Class<*>,layout:Int,offline:Boolean=false):RemoteViews {
             val small=layout==R.layout.delta_pocket
             val data=deltaBoard(state.snapshot.takeIf {state.authenticated},offline=offline)
-            val dark=state.theme=="dark" || (state.theme=="system" &&
-                ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK==Configuration.UI_MODE_NIGHT_YES)
-            val colors=deskColors(dark)
+            val dark=ctx.widgetNight(state.theme)
+            val layered=state.style!=DeskStyle.PAPER
+            val large=layout==R.layout.delta_full
+            val colors=styleColors(state.style,dark)
             val flags=PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-            return RemoteViews(ctx.packageName,layout).apply {
+            return RemoteViews(ctx.packageName,if(layered) R.layout.harbor_widget_delta else layout).apply {
+                if(layered) {
+                    layeredArt(state.style,dark,when {
+                        small->R.drawable.harbor_widget_delta_s
+                        large->R.drawable.harbor_widget_delta_l
+                        else->R.drawable.harbor_widget_delta_m
+                    },PrismArt.WORKSHOP,PrismArt.SETTING)
+                    if(small) compactHarborPadding(ctx,R.id.harbor_delta_body)
+                    setViewVisibility(R.id.harbor_codes,if(large)View.VISIBLE else View.GONE)
+                } else {
+                    paperArtwork(dark,when {
+                        small->R.drawable.paper_widget_delta_s
+                        large->R.drawable.paper_widget_delta_l
+                        else->R.drawable.paper_widget_delta_m
+                    })
+                }
                 setInt(R.id.df_bg,"setColorFilter",colors.surface.toArgb())
-                setInt(R.id.df_refresh,"setColorFilter",colors.tertiary.toArgb())
+                setInt(R.id.df_refresh,"setColorFilter",if(layered)colors.primary.toArgb() else colors.tertiary.toArgb())
                 fun label(id:Int,s:String,color:Int=colors.onSurface.toArgb()) {
                     setTextViewText(id,s)
                     setTextColor(id,color)
@@ -68,14 +84,15 @@ open class DeltaWidget:AppWidgetProvider() {
                     empty -> "暂无行情"
                     small -> coins(data.total)
                     else -> "四台单批   "+coins(data.total)
-                },colors.tertiary.toArgb())
+                },if(data.total<0)colors.error.toArgb() else colors.tertiary.toArgb())
+                if(!empty) setContentDescription(R.id.df_title,"四台单批总利润 "+coins(data.total)+" 哈夫币")
+                else setContentDescription(R.id.df_title,null)
                 listOf(R.id.df_0,R.id.df_1,R.id.df_2,R.id.df_3).forEachIndexed { i,id ->
                     val item=data.items.getOrNull(i)
-                    label(id,when {
-                        item==null -> stations[i]+"  —"
-                        small -> stations[i].first().toString()+"  "+item.name
-                        else -> item.place+" "+item.level+"级   "+coins(item.total)+"   "+item.name
-                    })
+                    if(layered) {
+                        harborStation(i,id,item,small,large,dark)
+                        if(state.style==DeskStyle.PRISM)prismStationStyle(i,id,item,dark)
+                    } else paperStation(i,item,small,large,dark)
                 }
                 if(layout==R.layout.delta_full) {
                     label(R.id.df_daily,when {

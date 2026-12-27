@@ -9,6 +9,7 @@ from .domain import parse_time, validate_steps
 from .providers import GitHub, Beszel, OnePanel, fetch_mail_body, poll_mail, poll_network, notification_data, run_state
 from .config import mail_accounts,server_sources
 from .mail_proxy import MailProxyError
+from .mail_cache import BodyCache
 from .github_checkins import CheckinPoller, task_binding, legacy_binding
 from .daily_quote import poll_quote, next_quote, FALLBACK
 from .agent import AgentStore
@@ -38,6 +39,9 @@ class Runtime:
         self.notification_error = None
         self.last_mail_poll = None
         self.mail_detail_limit = asyncio.Semaphore(2)
+        self.mail_bodies = BodyCache(desk)
+        self._mail_locks = [asyncio.Lock() for _ in range(32)]
+        self._expiry_check = None
         self.quote_lock=asyncio.Lock()
         self.delta_lock=asyncio.Lock()
         self.delta_checked=None
@@ -92,17 +96,23 @@ class Runtime:
         state=await self.db('snapshot',now or now_utc(),expected,self.config.get('stale_seconds',300))
         state['attention']=[item for item in state['attention'] if not (item['kind']=='task' and item['id'].startswith('github.'))]
         tasks=[]
+        # Retired workflows stay out of alerts and the dashboard. Their retained history
+        # is still available from the task scope selector, as in the legacy history feed.
+        past=[]
         for task in state['tasks']:
             if not task['task_id'].startswith('github.'):
                 tasks.append(task);continue
             key=task['task_id'][7:]
             spec=active.get(key)
-            if not spec:continue
+            if not spec:
+                past.append({k:task.get(k) for k in ('task_id','task_name','status','timestamp','run_count')})
+                continue
             event_id=task.get('event_id','')
             prefix='github.'+key+'.'+task_binding(spec)+'.'
             legacy_event=legacy_binding(key,spec) and re.fullmatch(re.escape('github.'+key)+r'\.\d+\.\d+\.(?:completed|pending_details|in_progress|queued|waiting|requested)',event_id)
             if event_id and not event_id.startswith(prefix) and not legacy_event:
-                task=dict(task_id=task['task_id'],task_name=spec['name'],status='unknown',message='尚未收到此工作流的执行结果',timestamp=None)
+                task=dict(task_id=task['task_id'],task_name=spec['name'],status='unknown',run_count=task.get('run_count',0),
+                          message='尚未收到此工作流的执行结果',timestamp=None)
             verified=getattr(self,'agent_verified',{}).get(event_id.rsplit('.',1)[0]+'.')
             if verified and event_id.startswith(prefix) and task['status'] in ('success','unknown') and spec.get('adapter')=='workflow':
                 task.update(status='success',message=verified)
@@ -112,6 +122,7 @@ class Runtime:
             if task['status'] in ('failed','warning','unknown'):
                 state['attention'].append(dict(kind='task',id=task['task_id'],title=task['task_name'],message=task['message']))
         state['tasks']=tasks
+        if past:state['past_tasks']=past
         feed=state['feeds'].get('github_tasks',{})
         if feed.get('updated_at'):
             feed['stale'] = ((now or now_utc()) - datetime.fromisoformat(feed['updated_at'])).total_seconds() > GITHUB_POLL_SECONDS * 2
@@ -155,10 +166,22 @@ class Runtime:
         elif state.get('wxstep') and state['wxstep']['status'] in ('failed','tracking_error'):
             state['attention'].append(dict(kind='steps',id=state['wxstep']['id'],title='微信步数提交',message=state['wxstep']['message']))
         state['attention']=actionable_attention(state)
+        seen_actions=set()
         for event in getattr(self,'agent_attention',[]):
+            if event['id'] in seen_actions:continue
+            seen_actions.add(event['id'])
+            # A sign-in failure that needs reauthorization has one destination with a real action.
+            if event.get('task_id'):
+                state['attention']=[x for x in state['attention'] if not
+                    (x['kind']=='task' and x['id']==event['task_id'])]
+            if event.get('host') and any(x['kind']=='server' and
+                    x['title']=={'beijing':'北京服务器','la':'洛杉矶服务器'}.get(event['host']) for x in state['attention']):
+                continue
             state['attention'].append(dict(kind='myagent',id=event['id'],title=event['title'],
-                message=event['status']+' · '+event['detail'][:120],priority=3,
-                destination={'type':'myagent','id':event['id']}))
+                message=event['status']+' · '+event['detail'][:120],priority=0 if event.get('urgent') else 3,
+                urgent=bool(event.get('urgent')),notice_id=event.get('notice_id',''),
+                destination={'type':'agent_chat' if event.get('route')=='chat' else 'myagent','id':event['id']}))
+        state['attention'].sort(key=lambda item:(not item.get('urgent',False),item['priority']))
         acknowledged=await self.steps_db('acknowledged')
         state['attention']=[item for item in state['attention'] if item.get('ack_token') not in acknowledged]
         board=state['feeds'].pop('delta_board',{}).get('data',{})
@@ -247,6 +270,16 @@ class Runtime:
             result=await self.executor(self.inbox.read,payload,now)
             await self.publish()
             return result
+        if action == 'task/page':
+            task_id=payload.get('task_id')
+            verified=None
+            if isinstance(task_id,str) and task_id.startswith('github.'):
+                spec=self.config.get('github_tasks',{}).get(task_id[7:])
+                if spec and spec.get('enabled',True) and spec.get('adapter')=='workflow':
+                    prefix=task_id+'.'+task_binding(spec)+'.'
+                    verified={k:v for k,v in getattr(self,'agent_verified',{}).items() if k.startswith(prefix)}
+            return await self.db('task_page', task_id, payload.get('page',1),payload.get('status','all'),
+                                 payload.get('anchor'), verified=verified)
         if action == 'history':
             return await self.db('task_history', payload.get('limit', 100), payload.get('before'),payload.get('task_id'))
         if action=='attention/acknowledge':
@@ -391,6 +424,9 @@ class Runtime:
                     except ValueError as exc:
                         await self.db('update_job', job['id'], status='tracking_error', message=str(exc))
             await self.advance_steps(now)
+            if not self._expiry_check or (now-self._expiry_check).total_seconds()>=3600:
+                await self.executor(self.mail_bodies.prune,mail_accounts(self.config),now)
+                self._expiry_check = now
             await self.db('prune', now, self.config.get('history_days', 90))
             await self.publish()
 
@@ -448,7 +484,7 @@ class Runtime:
             await asyncio.gather(*operations)
             await self.publish()
 
-    async def mail_detail(self, account_id, uid):
+    async def mail_detail(self, account_id, uid, expected_validity=None):
         spec = mail_accounts(self.config).get(account_id)
         if not spec or not spec.get('enabled',True):
             raise LookupError('该邮箱未接入或已停用')
@@ -458,8 +494,20 @@ class Runtime:
         mail = next((row for row in (account or {}).get('items',[]) if row['id']==f'{account_id}:{uid}'),None)
         if mail is None or not mail.get('uidvalidity'):
             raise LookupError('邮件列表已变化，请同步后再试')
-        async with self.mail_detail_limit:
-            body = await self.executor(fetch_mail_body,spec,uid,mail['uidvalidity'])
+        validity = mail['uidvalidity']
+        if expected_validity and expected_validity != validity:
+            raise LookupError('邮箱已变更，请同步后重试')
+        cache = self.mail_bodies
+        scope = cache.scope(account_id,spec)
+        key = cache.key(scope,validity,uid)
+        async with self._mail_locks[int(key[:2],16) % len(self._mail_locks)]:
+            body = await self.executor(cache.read,key,now_utc())
+            if body is None:
+                async with self.mail_detail_limit:
+                    body = await self.executor(fetch_mail_body,spec,uid,validity)
+                await self.executor(cache.put,scope,key,body,now_utc())
+            if mail_accounts(self.config).get(account_id)!=spec:
+                raise LookupError('邮箱配置已更新，请重试')
         return {**body,'subject':mail['subject'],'sender':mail['sender'],'received_at':mail['received_at'],
                 'gmail_url':account['url']}
 
@@ -469,7 +517,8 @@ class Runtime:
             row=dict(id=key,name=spec['name'],username=spec['username'],url='https://mail.google.com/mail/u/?authuser='+quote(spec['username'],safe=''),unread=None,items=[])
             async with semaphore:
                 try:
-                    data=await self.executor(poll_mail,spec)
+                    preload=(self.mail_bodies,self.mail_bodies.scope(key,spec),now)
+                    data=await self.executor(poll_mail,spec,preload)
                     row.update(unread=data['unread'],items=[{**item,'id':key+':'+item['id'],'account_id':key,'account_name':spec['name'],'account_email':spec['username']} for item in data['items']])
                 except MailProxyError as exc:row['error']=str(exc)
                 except Exception:row['error']='Gmail 同步失败，请检查 IMAP、网络与应用专用密码'

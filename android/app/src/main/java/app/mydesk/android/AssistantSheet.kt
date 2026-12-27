@@ -1,21 +1,19 @@
 package app.mydesk.android
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.*
+import androidx.compose.ui.platform.testTag
+import kotlinx.serialization.json.JsonObject
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.ui.draw.rotate
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -24,13 +22,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import kotlinx.serialization.json.JsonObject
 
 private fun LocalIpState.assistantSummary() = exits.joinToString("；") { result ->
     val detail = when (result.status) {
@@ -42,6 +38,10 @@ private fun LocalIpState.assistantSummary() = exits.joinToString("；") { result
     result.endpoint.label + " " + detail
 }
 
+@Composable internal fun assistantViewModel(graph:AppGraph,session:MyDeskApi):AssistantModel =
+    viewModel(key = "assistant:" + System.identityHashCode(session),
+        factory = remember(session) { viewModelFactory { initializer { AssistantModel(graph, session) } } })
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AssistantSheet(
@@ -50,22 +50,21 @@ internal fun AssistantSheet(
     voiceOnOpen: Boolean = false,
     question: String = "",
     onQuestionHandled: () -> Unit = {},
+    screen:JsonObject?=null,
     onOperation: (String) -> Unit = {},
     onOpenSteps: () -> Unit,
     onClose: () -> Unit
 ) {
     val session = graph.assistantSession() ?: return
-    val model: AssistantModel = viewModel(
-        key = "assistant:" + System.identityHashCode(session),
-        factory = remember(session) { viewModelFactory { initializer { AssistantModel(graph, session) } } }
-    )
+    val model=assistantViewModel(graph,session)
     var full by rememberSaveable { mutableStateOf(false) }
     var startVoice by rememberSaveable(voiceOnOpen) { mutableStateOf(voiceOnOpen) }
     var recording by remember { mutableStateOf(false) }
     var suggested by remember(session) { mutableStateOf("") }
+    SideEffect { model.screenHint=screen }
     DisposableEffect(model) {
         model.connectEngine()
-        onDispose { model.attached = false }
+        onDispose { model.attached = false;model.screenHint=null }
     }
     LaunchedEffect(question, model.busy) {
         if (question.isNotBlank() && !model.busy) {
@@ -84,7 +83,12 @@ internal fun AssistantSheet(
         if (startVoice && model.history && !model.busy) model.toggleHistory()
     }
 
-    DeskModalSheet(onDismissRequest = onClose, dragDismissEnabled = !recording) {
+    val harbor=isHarbor()
+    model.pendingProvider?.let {proposed->
+        ProviderSetupDialog(model,proposed){model.pendingProvider=null}
+    }
+    DeskModalSheet(onDismissRequest = { if(model.enginePanel)model.enginePanel=false else onClose() }, dragDismissEnabled = !recording,
+        containerColor=MaterialTheme.colorScheme.background) {
         BackHandler(enabled = model.history || full || model.enginePanel) {
             if (model.enginePanel) model.enginePanel=false else if (model.history) model.toggleHistory() else full = false
         }
@@ -92,26 +96,31 @@ internal fun AssistantSheet(
         // streamed replies replace one another, including during the opening animation.
         Column(
             modifier = Modifier.fillMaxWidth().imePadding()
-                .then(if (expanded) Modifier.fillMaxHeight() else Modifier.height((height * 0.79f).dp))
+                .then(if (expanded) Modifier.fillMaxHeight() else Modifier.height((height * if(model.enginePanel).93f else .79f).dp))
+                .prismChatBackground(model.enginePanel || model.history)
                 .padding(horizontal = 16.dp).padding(bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if(model.enginePanel) {
-                EnginePanel(model.engine,model.busy,model.error,
-                    { model.enginePanel=false;model.selectProvider(it) },
-                    { body ->model.settings(body) },{model.enginePanel=false})
+                ConversationPicker(model,graph)
                 return@Column
             }
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                 val enabled=!recording && !model.busy
-                if(model.supportsTasks && !model.history) EngineTitle(model,enabled,Modifier.weight(1f))
-                else Text(if(model.history)"历史对话" else "MyAgent",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
+                if(isPrism()) PrismAgentTitle(model,!recording,Modifier.weight(1f))
+                else if(harbor) HarborAgentTitle(model,!recording,Modifier.weight(1f))
+                else PaperAgentTitle(model,!recording,Modifier.weight(1f))
                 AgentIcon(R.drawable.agent_edit,"新对话",enabled){model.clear()}
                 if(!model.history) {
                     AgentIcon(R.drawable.agent_history,"历史",enabled){model.toggleHistory()}
                     if(height>=550) AgentIcon(if(full) R.drawable.agent_collapse else R.drawable.agent_expand,if(full)"收起" else "展开",!recording){full=!full}
                 }
-                IconButton(onClick=close,modifier=Modifier.size(36.dp),enabled=!recording){Icon(Icons.Default.Close,if(model.history)"返回对话" else "关闭 MyAgent")}
+                IconButton(onClick=close,modifier=Modifier.size(36.dp),enabled=!recording){
+                    val description=if(model.history)"返回对话" else "关闭 MyAgent"
+                    if(isPrism()) PrismIcon(PrismArt.CLOSE,17.dp,description)
+                    else if(harbor) Icon(painterResource(R.drawable.harbor_close),description,Modifier.size(19.dp))
+                    else Icon(painterResource(R.drawable.paper_close),description,Modifier.size(19.dp))
+                }
             }
             HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant.copy(alpha=.55f))
             if (model.history) {
@@ -127,11 +136,12 @@ internal fun AssistantSheet(
             }
             val activeTask=model.live
             if (activeTask!=null && model.busy) {
-                DshRunControls(activeTask,model.controlBusy,model::control)
+                DshRunControls(activeTask,model.controlBusy,model.prismPhase,model::control)
             } else if (model.busy) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp)
+                    if(isPrism() && model.prismPhase==PrismPhase.Gathering)PrismCore(PrismPhase.Gathering,34.dp)
+                    else CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp)
                     Text(model.progress, style = MaterialTheme.typography.bodySmall)
                 }
             }
@@ -169,7 +179,7 @@ internal fun AssistantSheet(
                     Box(Modifier.weight(1f)) { AssistantVoiceComposer(model, ip, startVoice && !model.busy, { startVoice = false }) { recording = it } }
                 }
                 if (model.lines.isEmpty() && !recording && height >= 550 && model.attachment==null) {
-                    Text("轻点录音，再点转文字 · 按住说话，松开发送", style = MaterialTheme.typography.bodySmall,
+                    Text("轻点录音，再点发送 · 长按说话，松开发送", style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.align(Alignment.CenterHorizontally),
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -186,11 +196,9 @@ private fun AssistantExamples(select: (String) -> Unit) {
         "邮件" to "总结一下最近的邮件",
         "签到" to "今天哪些自动签到失败了？"
     )
-    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-        templates.forEach { (label,text) ->
-            DeskThemeChip(label,false,{select(text)},Modifier.weight(1f))
-        }
-    }
+    if(isPrism()) PrismPrompts(templates,select)
+    else if(isHarbor()) HarborPrompts(templates,select)
+    else PaperPrompts(templates,select)
 }
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
@@ -233,70 +241,86 @@ private fun AssistantExamples(select: (String) -> Unit) {
 }
 
 @Composable
-private fun AssistantConversation(model: AssistantModel, recording: Boolean, onOperation: (String) -> Unit, openSteps: () -> Unit, modifier: Modifier) {
+internal fun AssistantConversation(model: AssistantModel, recording: Boolean, onOperation: (String) -> Unit, openSteps: () -> Unit, modifier: Modifier) {
     val list = rememberLazyListState()
     val last = model.lines.lastIndex
+    val harbor=isHarbor()
+    val stock=paperStock()
+    val prism=isPrism()
     val colors=MaterialTheme.colorScheme
-    val userColor=Color(0xFF704A32)
-    val assistantColor=MaterialTheme.colorScheme.surface
-    val userShape=RoundedCornerShape(19.dp)
-    val assistantShape=RoundedCornerShape(19.dp)
-    val bubbleBorder=null
-    LaunchedEffect(model.lines.size, model.progress) {
-        if (last >= 0) list.scrollToItem(last)
-    }
-    LazyColumn(modifier.fillMaxWidth(), state = list, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        if (model.lines.isEmpty() && !model.busy) item {
-            Text("今天想做什么？", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(4.dp))
+    val userColor=when {prism->colors.primaryContainer;harbor->Color(0xFF105D68);else->stock.slip}
+    val userShape=if(prism) RoundedCornerShape(16.dp,16.dp,4.dp,16.dp) else if(harbor) RoundedCornerShape(20.dp,20.dp,6.dp,20.dp) else paperTab
+    var follow by rememberSaveable(model.conversationKey) {mutableStateOf(true)}
+    val connection=remember(model.conversationKey) {
+        object:NestedScrollConnection {
+            override fun onPreScroll(available:Offset,source:NestedScrollSource):Offset {
+                if(source==NestedScrollSource.UserInput && available.y>0f) follow=false
+                return Offset.Zero
+            }
+            override fun onPostScroll(consumed:Offset,available:Offset,source:NestedScrollSource):Offset {
+                if(source==NestedScrollSource.UserInput && consumed.y<0f && !list.canScrollForward) follow=true
+                return Offset.Zero
+            }
         }
-        itemsIndexed(model.lines) { index, line ->
-            if (line.user && line.voiceId.isNotBlank()) {
-                key(line.voiceId) { VoiceBubble(line, model, userColor) }
+    }
+    val lastLine=model.lines.lastOrNull()
+    // Stop following as soon as a reader drags upwards in the history. Updating an action
+    // or a growing final answer must never force a reader back down.
+    suspend fun scrollToEnd() {
+        if(last<0)return
+        if(list.layoutInfo.visibleItemsInfo.lastOrNull()?.index!=last)list.scrollToItem(last)
+        list.layoutInfo.visibleItemsInfo.lastOrNull()?.let { item->
+            val remaining=item.offset+item.size-list.layoutInfo.viewportEndOffset
+            if(remaining>0) list.scrollBy(remaining.toFloat())
+        }
+    }
+    LaunchedEffect(model.conversationKey,last,lastLine?.text,lastLine?.timeline,follow) {
+        if(follow && last>=0) {
+            withFrameNanos { }
+            if(!list.isScrollInProgress)scrollToEnd()
+        }
+    }
+    Box(modifier.fillMaxWidth().nestedScroll(connection)) {
+      LazyColumn(Modifier.fillMaxSize().testTag("agent-messages"),state=list,verticalArrangement=Arrangement.spacedBy(14.dp)) {
+        if (model.lines.isEmpty() && !model.busy) item {
+            if(prism)PrismWelcome(Modifier.fillParentMaxHeight(),model,recording)
+            else if(harbor) HarborAgentWelcome(Modifier.fillParentMaxHeight())
+            else PaperAgentWelcome(Modifier.fillParentMaxHeight())
+        }
+        itemsIndexed(model.lines,key={index,line->
+            if(line.turn.isBlank())"line-$index" else line.turn+"-"+(if(line.user)"question" else "reply")
+        }) { index, line ->
+            if (!line.user && line.outcome=="silent" && line.text.isBlank()) {
+                if(line.timeline.isNotEmpty())RunTimeline(line.copy(archivedView=true),false)
+                SilentCheckReceipt(line)
+            } else if (line.user && line.voiceId.isNotBlank()) {
+                key(line.voiceId) { VoiceBubble(line, model, if(prism)colors.primaryContainer else if(harbor) userColor else Color(0xFF345565)) }
             } else if(line.user) {
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End) {
+                Row(Modifier.fillMaxWidth().padding(start=if(harbor)0.dp else 32.dp),horizontalArrangement=Arrangement.End) {
                     Surface(
-                        modifier=Modifier.fillMaxWidth(.88f),
+                        modifier=if(harbor) Modifier.fillMaxWidth(.88f) else Modifier,
                         color=userColor,shape=userShape,
                         border=null,
-                        shadowElevation=1.dp
+                        shadowElevation=if(harbor)1.dp else 0.dp
                     ) {
                         Column(Modifier.padding(horizontal=14.dp,vertical=12.dp)) {
                             SelectionContainer {
-                                Text(line.text,style=MaterialTheme.typography.bodyLarge,color=Color.White)
+                                Text(line.text,style=MaterialTheme.typography.bodyLarge,color=if(prism)colors.onPrimaryContainer else if(harbor)Color.White else stock.ink)
                             }
                             line.images.forEach { id->key(id){AgentPicture(id,model)} }
                         }
                     }
                 }
+            } else if(prism) {
+                PrismReply(line,model,index==last && model.busy,index==last,recording,onOperation)
+            } else if (harbor) {
+                HarborReply(line,model,index==last && model.busy,recording,onOperation)
             } else {
-                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),
-                    verticalAlignment=Alignment.Top) {
-                    val avatarColor=colors.tertiaryContainer
-                    Surface(shape=CircleShape,color=avatarColor,modifier=Modifier.size(30.dp),
-                        border=null) {
-                        Box(contentAlignment=Alignment.Center) {
-                            Icon(painterResource(R.drawable.desk_assist),null,Modifier.size(19.dp),
-                                tint=colors.primary)
-                        }
-                    }
-                    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(7.dp)) {
-                        Surface(
-                            modifier=Modifier.fillMaxWidth(),
-                            color=assistantColor,shape=assistantShape,border=bubbleBorder,
-                            shadowElevation=1.dp
-                        ) {
-                            Column(Modifier.padding(horizontal=14.dp,vertical=11.dp),
-                                verticalArrangement=Arrangement.spacedBy(5.dp)) {
-                                Text("MyAgent",style=MaterialTheme.typography.labelSmall,
-                                    color=colors.primary)
-                                SelectionContainer {
-                                    Text(line.text,style=MaterialTheme.typography.bodyLarge,color=colors.onSurface)
-                                }
-                                line.images.forEach { id->key(id){AgentPicture(id,model)} }
-                            }
-                        }
-                        if(!(index==last && model.busy)) AssistantReceipt(line,!recording,onOperation)
-                    }
+                PaperReply(line,model,index==last && model.busy,recording,onOperation)
+            }
+            if(!line.user)line.providerSetup?.let {setup->
+                DeskOutlinedButton({model.pendingProvider=setup},enabled=!model.busy && !recording) {
+                    Text("配置模型厂商"+setup.text("name","").takeIf {it.isNotBlank()}?.let {" · "+it}.orEmpty())
                 }
             }
             if (line.steps) TextButton(onClick = openSteps, enabled = !recording) { Text("查看步数计划") }
@@ -311,6 +335,12 @@ private fun AssistantConversation(model: AssistantModel, recording: Boolean, onO
                 }
             }
         }
+      }
+      if(!follow && last>=0 && list.canScrollForward) {
+          FilledTonalButton({follow=true},Modifier.align(Alignment.BottomCenter).padding(bottom=6.dp)) {
+              Text("回到最新消息")
+          }
+      }
     }
 }
 

@@ -21,7 +21,7 @@ import kotlinx.serialization.json.*
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun AssistantSettingsSheet(graph: AppGraph, onClose: () -> Unit) {
+internal fun AssistantSettingsSheet(graph: AppGraph, modelOnly:Boolean=false, onClose: () -> Unit) {
     val session = remember(graph) { graph.assistantSession() } ?: return
     val scope = rememberCoroutineScope()
     var config by remember { mutableStateOf(AssistantConfig()) }
@@ -51,7 +51,8 @@ internal fun AssistantSettingsSheet(graph: AppGraph, onClose: () -> Unit) {
                     "models" -> config.copy(model = config.model.ifBlank { savedModel }).payload(apiKey)
                     else -> config.payload(apiKey)
                 }
-                val data = graph.assistantCall(session, action, body)
+                val response = graph.assistantCall(session, action, body)
+                val data=if(action=="save")graph.assistantCall(session,"settings") else response
                 when (action) {
                     "settings", "save" -> {
                         config = AssistantConfig.from(data)
@@ -59,7 +60,7 @@ internal fun AssistantSettingsSheet(graph: AppGraph, onClose: () -> Unit) {
                         savedModel = config.model
                         apiKey = ""
                         ready = true
-                        if (action == "save") feedback = "已将 MyAgent 设置保存到 MyDesk 服务器"
+                        if (action == "save") feedback = "已保存并读回设置"
                     }
                     "models" -> {
                         models = (data["models"] as? JsonArray).orEmpty()
@@ -79,20 +80,24 @@ internal fun AssistantSettingsSheet(graph: AppGraph, onClose: () -> Unit) {
         }
     }
     LaunchedEffect(session) { call("settings") }
-    DeskModalSheet(onDismissRequest = onClose) {
+    DeskModalSheet(onDismissRequest = onClose,secure=true) {
         Column(
             Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp)
                 .padding(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("MyAgent", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                IconButton(onClick = onClose) { Icon(Icons.Default.Close, "关闭 MyAgent 设置") }
+                if(isPrism()){PrismIcon(PrismArt.AGENT,32.dp);Spacer(Modifier.width(9.dp))}
+                else if(isHarbor()) HarborSheetMark(R.drawable.harbor_nav_agent)
+                else PaperSheetMark(paperStock().swallow)
+                Text(if(modelOnly)"其他 OpenAI 型号" else "OpenAI 连接", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                IconButton(onClick = onClose) { DeskSymbol(Icons.Default.Close, R.drawable.harbor_close, "关闭 MyAgent 设置") }
             }
             if (busy) CircularProgressIndicator(Modifier.size(22.dp).align(Alignment.CenterHorizontally),strokeWidth=2.dp)
             if (ready) {
                 val keyRequired = !config.configured || config.baseUrl.trim().trimEnd('/') != savedBase
                 val credentials = apiKey.isNotBlank() || !keyRequired
+                if(!modelOnly){
                 DeskTextField(
                     config.baseUrl, { config = config.copy(baseUrl = it); clearFeedback() }, modifier = Modifier.fillMaxWidth(),
                     label = { Text("API 地址") }, singleLine = true, enabled = !busy,
@@ -109,12 +114,12 @@ internal fun AssistantSettingsSheet(graph: AppGraph, onClose: () -> Unit) {
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     visualTransformation = PasswordVisualTransformation()
                 )
-                DeskTextField(
+                } else DeskTextField(
                     config.model, { config = config.copy(model = it); clearFeedback() }, modifier = Modifier.fillMaxWidth(),
                     label = { Text("模型名称") }, singleLine = true, enabled = !busy,
                     trailingIcon = { TextButton({ call("models") }, enabled = !busy && credentials) { Text("获取模型") } }
                 )
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if(!modelOnly) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("使用服务器代理", style = MaterialTheme.typography.titleSmall)
                         if (config.proxy.isNotEmpty()) Text("OpenAI 使用独立线路，自动检测及切换", style = MaterialTheme.typography.bodySmall,
@@ -125,7 +130,7 @@ internal fun AssistantSettingsSheet(graph: AppGraph, onClose: () -> Unit) {
                         clearFeedback()
                     })
                 }
-                Text("这里配置主模型和语音理解。打开 MyAgent，点左上角模型名可配置 DeepSeek 或手动切换。",
+                Text(if(modelOnly)"设置后用于新对话。" else "连接供文字、语音和图片使用。",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 val valid = !busy && credentials && config.model.isNotBlank()
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp),

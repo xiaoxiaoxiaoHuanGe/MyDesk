@@ -24,11 +24,12 @@ import kotlinx.serialization.json.JsonObject
     }
 }
 
-@Composable internal fun InboxSheetHeader(title: String,close: ()->Unit,back: (()->Unit)?=null,busy: Boolean=false) {
+@Composable internal fun InboxSheetHeader(title: String,close: ()->Unit,back: (()->Unit)?=null,busy: Boolean=false,onManage:(()->Unit)?=null) {
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-        if(back!=null) IconButton(back,enabled=!busy) {Icon(Icons.AutoMirrored.Filled.ArrowBack,"返回列表")}
+        if(back!=null) IconButton(back,enabled=!busy) {DeskSymbol(Icons.AutoMirrored.Filled.ArrowBack,R.drawable.harbor_back,"返回列表")}
         Text(title,Modifier.weight(1f).semantics {heading()},style=MaterialTheme.typography.titleLarge)
-        IconButton(close,enabled=!busy) {Icon(Icons.Default.Close,"关闭$title")}
+        if(onManage!=null) EditEntry("管理通知来源",onManage)
+        IconButton(close,enabled=!busy) {DeskSymbol(Icons.Default.Close,R.drawable.harbor_close,"关闭$title")}
     }
 }
 
@@ -50,7 +51,7 @@ import kotlinx.serialization.json.JsonObject
                     InboxHint(row.text("source_name"))
                     InboxHint(date(row.text("received_at"),zone))
                 }
-                Icon(Icons.AutoMirrored.Filled.ArrowForward,null,Modifier.size(18.dp),tint=MaterialTheme.colorScheme.onSurfaceVariant)
+                DeskSymbol(Icons.AutoMirrored.Filled.ArrowForward,R.drawable.harbor_chevron,null,Modifier.size(15.dp))
             }
         }
     }
@@ -62,7 +63,7 @@ import kotlinx.serialization.json.JsonObject
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                 Text(row.text("name"),Modifier.weight(1f),style=MaterialTheme.typography.titleSmall,fontWeight=FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis)
                 DeskStateBadge(if(row.text("enabled")=="1") "已启用" else "已停用")
-                Icon(Icons.AutoMirrored.Filled.ArrowForward,null,Modifier.size(18.dp),tint=MaterialTheme.colorScheme.onSurfaceVariant)
+                DeskSymbol(Icons.AutoMirrored.Filled.ArrowForward,R.drawable.harbor_chevron,null,Modifier.size(15.dp))
             }
             InboxHint(sourceReceivedLabel(row,zone))
         }

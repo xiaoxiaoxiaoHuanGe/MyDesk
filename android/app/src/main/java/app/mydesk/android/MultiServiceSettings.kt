@@ -54,9 +54,9 @@ private fun JsonObject.readyToCheck()=text("provider").isHostMonitor() || text("
     DeskModalSheet(onDismissRequest={if(!busy) onClose()},dragDismissEnabled=!busy,sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
         Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(horizontal=24.dp,vertical=16.dp),verticalArrangement=Arrangement.spacedBy(14.dp)) {
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                if(editing!=null) IconButton({back()},enabled=!busy) {Icon(Icons.AutoMirrored.Filled.ArrowBack,"返回接入列表")}
-                Text(if(mail) "Gmail 邮件" else "服务器监控",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
-                IconButton(onClose,enabled=!busy) {Icon(Icons.Default.Close,"关闭接入管理")}
+                if(editing!=null) IconButton({back()},enabled=!busy) {DeskSymbol(Icons.AutoMirrored.Filled.ArrowBack,R.drawable.harbor_back,"返回接入列表")}
+                Text(if(mail) "Gmail 邮件" else "服务器接入",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
+                IconButton(onClose,enabled=!busy) {DeskSymbol(Icons.Default.Close,R.drawable.harbor_close,"关闭接入管理")}
             }
             if(feedback.isNotBlank()) Text(feedback,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             if(editing==null) {

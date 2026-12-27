@@ -102,26 +102,30 @@ class AssistantStore:
                                   'ORDER BY updated_at DESC LIMIT 100',(user,archived))
                 return dict(sessions=[dict(row) for row in rows])
             self._context(db, user, session_id)
-            rows = db.execute('SELECT text,created_at,response,v.id,v.seconds FROM turns t LEFT JOIN voice_clips v '
+            rows = db.execute('SELECT t.request_id,text,created_at,response,v.id,v.seconds FROM turns t LEFT JOIN voice_clips v '
                               'ON v.owner=t.user AND v.session=t.conversation AND v.id=t.request_id '
                               'WHERE user=? AND conversation=? AND response IS NOT NULL ORDER BY t.rowid DESC LIMIT 80',
                               (user,session_id)).fetchall()
         messages = []
         for row in reversed(rows):
             answer = json.loads(row['response'])
-            messages.append(dict(role='user',text=row['text'],created_at=row['created_at']))
+            messages.append(dict(role='user',text=row['text'],created_at=row['created_at'],request_id=row['request_id']))
             if row['id']:
                 messages[-1].update(voice_id=row['id'],voice_seconds=row['seconds'])
                 if answer.get('waveform'):
                     messages[-1]['waveform']=answer['waveform']
-            reply = dict(role='assistant',text=answer['reply'],created_at=row['created_at'],
+            reply = dict(role='assistant',text=answer['reply'],created_at=row['created_at'],request_id=row['request_id'],
                          steps=answer.get('steps',False))
             if row is rows[0] and answer.get('confirm_id'):
                 reply['confirm_id'] = answer['confirm_id']
-            for key in ('evidence','operation_id','provider','report','trace','engine','usage','model','effort','images','elapsed_ms','outcome'):
+            for key in ('provider_setup','evidence','operation_id','provider','report','trace','engine','usage','model','effort','images','elapsed_ms','outcome','timeline','timeline_limited','amendments'):
                 if answer.get(key):reply[key]=answer[key]
             messages.append(reply)
-        return dict(session_id=session_id,messages=messages)
+        result=dict(session_id=session_id,messages=messages)
+        if rows:
+            latest=json.loads(rows[0]['response'])
+            if latest.get('selection'):result['selection']=latest['selection']
+        return result
 
     @staticmethod
     def _context(db, user, session_id):

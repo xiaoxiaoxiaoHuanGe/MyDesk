@@ -44,7 +44,7 @@ class AgentNavigationTest {
         graph.store.close()
     }
 
-    private fun checkDelta(widget:Boolean) {
+    private fun checkDelta(widget:Boolean, style:DeskStyle=DeskStyle.PAPER) {
         runBlocking { withTimeout(15000) { graph.ready.await() } }
         val task="""{"state":"running","request_id":"request1","session_id":"session1","text":"检查状态","progress":"正在检查"}"""
         val phase=AtomicInteger(0)
@@ -75,7 +75,7 @@ class AgentNavigationTest {
         var updates by mutableIntStateOf(0)
         var handled=0
         compose.setContent {
-            DeskAppTheme(false) {
+            DeskAppTheme(style==DeskStyle.HARBOR,style) {
                 Workbench(state.value.copy(snapshot=buildJsonObject {put("generation",updates)}),
                     graph,LocalIpState(),{},{},{},{},{},launch,{handled++;launch=null})
             }
@@ -85,7 +85,7 @@ class AgentNavigationTest {
             compose.waitForIdle()
             compose.onNodeWithText(DeltaTitle).performScrollTo().performClick()
         }
-        compose.onNodeWithText("四台单批总利润").assertIsDisplayed()
+        compose.onNodeWithText("总利润").assertIsDisplayed()
         fun awaitText(text:String) {
             compose.waitUntil(15000) {
                 shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(600))
@@ -123,10 +123,12 @@ class AgentNavigationTest {
         assertEquals(initialTop,close.assertIsDisplayed().getUnclippedBoundsInRoot().top)
         compose.runOnIdle { assertEquals(if(widget) 1 else 0,handled) }
         close.performClick()
-        compose.onNodeWithText("四台单批总利润").assertIsDisplayed()
+        compose.onNodeWithText("总利润").assertIsDisplayed()
         assertEquals("任务进度更新时窗口位置应保持不变",initialTop,runningTop)
     }
 
     @Test fun deltaWidgetWithRunningAgent()=checkDelta(true)
     @Test fun deltaToolsWithRunningAgent()=checkDelta(false)
+    @Test fun prismDeltaToolsWithRunningAgent()=checkDelta(false,DeskStyle.PRISM)
+    @Test fun harborDeltaToolsWithRunningAgent()=checkDelta(false,DeskStyle.HARBOR)
 }

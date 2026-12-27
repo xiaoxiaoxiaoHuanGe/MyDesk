@@ -5,7 +5,7 @@ from contextlib import suppress
 import aiohttp
 from .billing import METER
 
-from .assistant_api import PublicResolver
+from .assistant_api import model_request
 
 ORIGINS={'openai':'https://api.openai.com/v1','deepseek':'https://api.deepseek.com'}
 LIMIT=8*1024*1024
@@ -84,36 +84,29 @@ def text_delta(item):
 
 
 async def stream_model(cfg,provider,body,router):
-    proxy=router.select(cfg) if router else cfg.get('proxy')
     timeout=aiohttp.ClientTimeout(total=150,connect=12,sock_read=80)
-    connector=aiohttp.TCPConnector(resolver=PublicResolver())
-    try:
-        async with aiohttp.ClientSession(connector=connector,timeout=timeout,
-                                         cookie_jar=aiohttp.DummyCookieJar(),read_bufsize=262144) as session:
-            headers={'Authorization':'Bearer '+cfg['api_key']}
-            suffix='/responses' if 'input' in body else '/chat/completions'
-            async with session.post(ORIGINS[provider]+suffix,headers=headers,json=body,
-                                   proxy=proxy or None,allow_redirects=False) as r:
-                if r.status!=200:
-                    if r.status in (401,403):raise ValueError('所选模型拒绝访问，请检查密钥和模型权限。')
-                    if r.status==429:raise ValueError('所选模型额度不足或请求过于频繁。')
-                    raise ValueError(f'所选模型返回 HTTP {r.status}，请检查模型设置。')
-                total=0
-                async for line in r.content:
-                    total+=len(line)
-                    if total>LIMIT:raise ValueError('模型输出过长')
-                    if not line.startswith(b'data:'):continue
-                    raw=line[5:].strip()
-                    if raw==b'[DONE]':return
-                    if cfg['api_key'].encode() in raw:raise ValueError('响应含敏感信息，已拦截')
-                    item=json.loads(raw)
-                    if item.get('error') or item.get('type') in ('response.failed','response.incomplete','error'):
-                        raise ValueError('模型未完整回复，请检查所选服务或缩短任务。')
-                    yield raw.decode(),text_delta(item)
-                    if item.get('type')=='response.completed':return
-                raise ValueError('模型连接意外结束，未重复执行')
-    except (aiohttp.ClientError,TimeoutError,OSError):
-        raise ValueError('所选模型连接失败，请检查线路。未切换模型。') from None
+    path='responses' if 'input' in body else 'chat/completions'
+    # Preserve the pinned provider even if an untrusted task supplies a different URL.
+    async with model_request(dict(cfg,base_url=ORIGINS[provider]),path,router=router,
+                             timeout=timeout,body=body,stream=True) as r:
+        if r.status!=200:
+            if r.status in (401,403):raise ValueError('所选模型拒绝访问，请检查密钥和模型权限。')
+            if r.status==429:raise ValueError('所选模型额度不足或请求过于频繁。')
+            raise ValueError(f'所选模型返回 HTTP {r.status}，请检查模型设置。')
+        total=0
+        async for line in r.content:
+            total+=len(line)
+            if total>LIMIT:raise ValueError('模型输出过长')
+            if not line.startswith(b'data:'):continue
+            raw=line[5:].strip()
+            if raw==b'[DONE]':return
+            if cfg['api_key'].encode() in raw:raise ValueError('响应含敏感信息，已拦截')
+            item=json.loads(raw)
+            if item.get('error') or item.get('type') in ('response.failed','response.incomplete','error'):
+                raise ValueError('模型未完整回复，请检查所选服务或缩短任务。')
+            yield raw.decode(),text_delta(item)
+            if item.get('type')=='response.completed':return
+        raise ValueError('模型连接意外结束，未重复执行')
 
 
 async def run_harness(path,task,config,provider,tools,meter,progress,router=None,image=None,more=None):

@@ -76,7 +76,10 @@ class DeskTools:
         rt=self.rt
         if op=='archive_decisions':
             changed=await asyncio.to_thread(rt.inbox.settle,data['keys'],now_utc())
-            if changed:await rt.publish()
+            active=getattr(rt,'agent_attention',[])
+            current=[event for event in active if event.get('notification_key') not in data['keys']]
+            if current!=active:rt.agent_attention=current
+            if changed or current!=active:await rt.publish()
             return dict(ok=True,archived=changed)
         if op=='snapshot':
             if data.get('refresh') and not rt.feed_lock.locked():
@@ -98,6 +101,20 @@ class DeskTools:
             for msg in data.get('messages',[])[:10]:
                 changed=await asyncio.to_thread(receive,rt.inbox,msg) or changed
             items=data.get('attention',[])[:12]
+            def correlate():
+                # Only send the inbox id to clients. Match immutable event versions, never titles.
+                with rt.desk.connect() as db:
+                    result=[]
+                    for event in items:
+                        entry=dict(event)
+                        token=entry.get('notification_key')
+                        if token:
+                            if db.execute('SELECT 1 FROM closed_decisions WHERE k=?',(token,)).fetchone():continue
+                            row=db.execute("SELECT id FROM inbox_messages WHERE source_id='00000000000000000000000000000001' AND idempotency_key=?",(token,)).fetchone()
+                            if row:entry['notice_id']=row[0]
+                        result.append(entry)
+                    return result
+            if any(e.get('notification_key') for e in items):items=await asyncio.to_thread(correlate)
             verified=data.get('verified',{})
             if verified!=getattr(rt,'agent_verified',{}):
                 rt.agent_verified=verified

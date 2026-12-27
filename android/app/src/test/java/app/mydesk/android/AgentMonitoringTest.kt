@@ -126,9 +126,10 @@ class AgentMonitoringTest {
         compose.setContent {MaterialTheme {ServerCard(state.value,"Asia/Shanghai")}}
         compose.onNodeWithText("192.0.2.4").assertExists()
         compose.onNodeWithText("192.0.2.8").assertExists()
-        compose.onNodeWithText("上传 1.50 KiB/s").assertExists()
-        compose.onNodeWithText("下载 4.00 KiB/s").assertExists()
-        compose.onNodeWithText("上次上报 01-01 08:00").assertExists()
+        compose.onNodeWithText("13%").assertExists()
+        compose.onNodeWithText("45%").assertExists()
+        compose.onNodeWithText("62%").assertExists()
+        compose.onNodeWithText("上传 1.50 KiB/s").assertDoesNotExist()
         compose.onNodeWithText("洛杉矶").performClick()
         compose.onAllNodesWithText("192.0.2.8").assertCountEquals(2)
         compose.onNodeWithText("MyDesk Agent").assertExists()
@@ -136,14 +137,14 @@ class AgentMonitoringTest {
             compose.onNodeWithText(label).performScrollTo().assertIsDisplayed()
         compose.runOnIdle {state.value=snapshot("down")}
         compose.onAllNodesWithText("离线").assertCountEquals(2)
-        compose.onAllNodesWithText("上次上报 01-01 08:00").assertCountEquals(2)
+        compose.onNodeWithText("上次上报 01-01 08:00").assertExists()
         compose.onNodeWithText("上传 1.50 KiB/s").assertDoesNotExist()
         compose.onNodeWithText("13.00%").assertExists()
         compose.runOnIdle {state.value=snapshot("unknown")}
         compose.onAllNodesWithText("等待上报").assertCountEquals(2)
         compose.onNodeWithText("13.00%").assertExists()
         compose.runOnIdle {state.value=snapshot("up")}
-        compose.onNodeWithText("上传 1.50 KiB/s").assertExists()
+        compose.onNodeWithText("13%").assertExists()
     }
 
     @Test fun beforeFirstReportThereIsNoCachedReadingOrFalseRetry() {

@@ -1,0 +1,70 @@
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/widget_background" android:clipToOutline="true">
+    <ImageView android:id="@+id/widget_backdrop" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:importantForAccessibility="no" android:scaleType="fitXY" android:src="@drawable/widget_background" />
+    <ImageView android:id="@+id/harbor_water" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:importantForAccessibility="no" android:scaleType="centerCrop" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent"
+        android:orientation="vertical" android:paddingHorizontal="12dp" android:paddingVertical="7dp">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1.18"
+            android:orientation="horizontal" android:gravity="center_vertical">
+            <LinearLayout android:id="@+id/widget_open" android:background="@drawable/harbor_tap" android:layout_width="0dp" android:layout_height="match_parent"
+                android:layout_weight="1" android:gravity="center_vertical" android:orientation="horizontal">
+                <ImageView android:id="@+id/harbor_emblem" android:layout_width="34dp" android:layout_height="34dp"
+            android:layout_marginEnd="7dp" android:importantForAccessibility="no" android:scaleType="fitCenter" />
+                <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent"
+                    android:orientation="vertical" android:gravity="center_vertical">
+                    <TextView android:id="@+id/widget_quote" android:layout_width="match_parent" android:layout_height="0dp"
+                        android:layout_weight="1.2" android:maxLines="1" android:ellipsize="end" android:gravity="bottom"
+                        android:autoSizeTextType="uniform" android:autoSizeMinTextSize="11sp" android:autoSizeMaxTextSize="15sp"
+                        android:textStyle="bold" />
+                    <TextView android:id="@+id/widget_author" android:layout_width="match_parent" android:layout_height="0dp"
+                        android:layout_weight="1" android:gravity="center_vertical" android:textSize="11sp" android:ellipsize="end" android:maxLines="1"/>
+                </LinearLayout>
+            </LinearLayout>
+            <ImageView android:id="@+id/widget_refresh" android:background="@drawable/harbor_tap" android:layout_width="36dp" android:layout_height="match_parent"
+                android:padding="9dp" android:src="@drawable/harbor_refresh" android:contentDescription="@string/widget_refresh" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/widget_network" android:background="@drawable/harbor_tap" android:layout_width="match_parent" android:layout_height="0dp"
+            android:layout_weight="1" android:orientation="horizontal" android:gravity="center_vertical">
+            <ImageView android:id="@+id/widget_world" android:layout_width="18dp" android:layout_height="18dp"
+                android:importantForAccessibility="no" android:src="@drawable/harbor_ip"/>
+            <TextView android:id="@+id/widget_ip" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent"
+                android:layout_marginHorizontal="6dp" android:maxLines="2" android:ellipsize="end" android:gravity="center_vertical" android:textSize="12sp"/>
+            <TextClock android:id="@+id/widget_time" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:format12Hour="h:mm" android:format24Hour="HH:mm" android:textStyle="bold" android:textSize="13sp"/>
+        </LinearLayout>
+        <TextView android:id="@+id/widget_separator" android:layout_width="match_parent" android:layout_height="1dp"
+            android:importantForAccessibility="no"/>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1.2" android:orientation="horizontal">
+            <LinearLayout android:id="@+id/widget_open_pending" android:background="@drawable/harbor_tap" android:layout_width="0dp" android:layout_weight="1"
+                android:layout_height="match_parent" android:orientation="vertical" android:gravity="center">
+                <TextView android:id="@+id/widget_pending" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1.32"
+                    android:gravity="center_horizontal|bottom" android:maxLines="1" android:textStyle="bold" android:autoSizeTextType="uniform"
+                    android:autoSizeMinTextSize="12sp" android:autoSizeMaxTextSize="19sp"/>
+                <TextView android:id="@+id/widget_pending_label" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+                    android:gravity="center" android:text="@string/widget_pending" android:maxLines="1" android:autoSizeTextType="uniform"
+                    android:autoSizeMinTextSize="10sp" android:autoSizeMaxTextSize="12sp"/>
+            </LinearLayout>
+            <LinearLayout android:id="@+id/widget_open_mail" android:background="@drawable/harbor_tap" android:layout_width="0dp" android:layout_weight="1"
+                android:layout_height="match_parent" android:orientation="vertical" android:gravity="center">
+                <TextView android:id="@+id/widget_mail" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1.32"
+                    android:gravity="center_horizontal|bottom" android:maxLines="1" android:textStyle="bold" android:autoSizeTextType="uniform"
+                    android:autoSizeMinTextSize="12sp" android:autoSizeMaxTextSize="19sp"/>
+                <TextView android:id="@+id/widget_mail_label" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+                    android:gravity="center" android:text="@string/widget_mail" android:maxLines="1" android:autoSizeTextType="uniform"
+                    android:autoSizeMinTextSize="10sp" android:autoSizeMaxTextSize="12sp"/>
+            </LinearLayout>
+            <LinearLayout android:id="@+id/widget_open_notice" android:background="@drawable/harbor_tap" android:layout_width="0dp" android:layout_weight="1"
+                android:layout_height="match_parent" android:orientation="vertical" android:gravity="center">
+                <TextView android:id="@+id/widget_unread" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1.32"
+                    android:gravity="center_horizontal|bottom" android:maxLines="1" android:textStyle="bold" android:autoSizeTextType="uniform"
+                    android:autoSizeMinTextSize="12sp" android:autoSizeMaxTextSize="19sp"/>
+                <TextView android:id="@+id/widget_notice_label" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+                    android:gravity="center" android:text="@string/widget_notice" android:maxLines="1" android:autoSizeTextType="uniform"
+                    android:autoSizeMinTextSize="10sp" android:autoSizeMaxTextSize="12sp"/>
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

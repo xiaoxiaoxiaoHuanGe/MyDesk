@@ -1,10 +1,19 @@
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/agent_widget" android:layout_width="match_parent" android:layout_height="match_parent"
-    android:background="@drawable/widget_background" android:gravity="center_vertical" android:paddingHorizontal="8dp">
-    <TextView android:id="@+id/agent_write" android:layout_width="0dp" android:layout_weight="1"
-        android:layout_height="match_parent" android:text="MyAgent" android:gravity="center"
-        android:contentDescription="打开 MyAgent 对话" android:textSize="15sp" android:textStyle="bold"
-        android:maxLines="1" android:textColor="#34475B"/>
-    <ImageView android:id="@+id/agent_speak" android:layout_width="44dp" android:layout_height="44dp"
-        android:padding="5dp" android:src="@drawable/shortcut_voice" android:contentDescription="MyAgent 语音输入"/>
-</LinearLayout>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/agent_widget" android:layout_width="match_parent" android:layout_height="match_parent">
+    <ImageView android:id="@+id/paper_base" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:src="@drawable/paper_widget_edge" android:scaleType="fitXY" android:importantForAccessibility="no"/>
+    <include layout="@layout/paper_widget_paper"/>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent"
+        android:gravity="center_vertical" android:paddingStart="9dp" android:paddingEnd="3dp">
+        <ImageView android:id="@+id/paper_stamp" android:layout_width="29dp" android:layout_height="29dp"
+                android:src="@drawable/paper_widget_agent" android:importantForAccessibility="no" android:layout_marginEnd="3dp"/>
+        <TextView android:id="@+id/agent_write" android:layout_width="0dp" android:layout_weight="1"
+            android:layout_height="match_parent" android:text="MyAgent" android:gravity="center"
+            android:contentDescription="打开 MyAgent 对话" android:textSize="15sp" android:textStyle="bold"
+            android:maxLines="1" android:textColor="#2B302F" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="10sp" android:autoSizeMaxTextSize="15sp" android:autoSizeStepGranularity="1sp"/>
+        <TextView android:id="@+id/paper_rule" android:layout_width="1dp" android:layout_height="24dp"
+            android:layout_marginStart="3dp" android:importantForAccessibility="no" android:background="#DDD8CB"/>
+        <ImageView android:id="@+id/agent_speak" android:layout_width="40dp" android:layout_height="match_parent"
+            android:scaleType="fitCenter" android:padding="6dp" android:src="@drawable/paper_mic" android:contentDescription="MyAgent 语音输入"/>
+    </LinearLayout>
+</FrameLayout>

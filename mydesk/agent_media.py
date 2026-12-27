@@ -3,6 +3,7 @@ import base64,re
 from uuid import uuid4
 import aiohttp
 from .assistant_api import api
+from .image_errors import ImageIssue
 from .agent_four import profile
 
 def initialize(db):
@@ -60,10 +61,12 @@ def plan(engine,turn,params,attachment):
 async def generate(engine,turn,packet):
     config,opt,raw,mime=packet
     if raw:
-        form=aiohttp.FormData()
-        for k,v in opt.items():form.add_field(k,str(v))
-        form.add_field('image',raw,filename='source.png' if mime=='image/png' else 'source.jpg',content_type=mime)
-        result=await api(config,'images/edits',form=form)
+        def edit_form():
+            form=aiohttp.FormData()
+            for k,v in opt.items():form.add_field(k,str(v))
+            form.add_field('image',raw,filename='source.png' if mime=='image/png' else 'source.jpg',content_type=mime)
+            return form
+        result=await api(config,'images/edits',form_factory=edit_form)
     else:
         result=await api(config,'images/generations',body=opt)
     w=engine.watch
@@ -77,5 +80,5 @@ async def generate(engine,turn,packet):
             key=uuid4().hex
             db.execute('INSERT INTO agent_images VALUES(?,?,?,?,?,?)',(key,engine.user,turn['session_id'],opt['prompt'],b,w.now()))
             ids.append(key)
-    if not ids:raise ValueError('未收到可保存的 PNG，未自动重试，请先核对用量。')
+    if not ids:raise ImageIssue('未收到可保存的 PNG，未自动重试，请先核对用量。','图片接口 · 未收到有效图片')
     return dict(reply='已生成 '+str(len(ids))+' 张图片。',images=ids,changed=True,outcome='verified' if len(ids)==opt['n'] else 'partial')

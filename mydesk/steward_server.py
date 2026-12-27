@@ -174,8 +174,7 @@ class Service:
             queue.append(dict(id=msgid,title=r['title']+' · '+r['status'],detail=r['detail'],
                               event=r['id'],ts=r['t'],status=r['status']))
             if len(queue)==10:break
-        attention=[{k:r[k] for k in ('id','title','detail','status')} for r in w.db.execute(
-            "SELECT * FROM events WHERE active=1 AND subject NOT LIKE 'github.%' ORDER BY t DESC LIMIT 12")]
+        attention=w.workbench()
         verified={x['id']+'.'+x['run_id']+'.'+str(x['attempt'])+'.':x['detail'] for x in w.get('tasks',[]) if x.get('reason')=='log_evidence' and x.get('status')=='success'}
         ack=await self.desk.call('sync',messages=queue,attention=attention,verified=verified)
         if isinstance(ack,dict) and 'nags' in ack:w.put('nag_list',ack['nags'])

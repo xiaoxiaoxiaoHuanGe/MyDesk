@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-DEFAULTS = dict(paused=False, brief=True, brief_time='08:00', quiet_start='22:00',
+DEFAULTS = dict(paused=False, brief=False, brief_time='08:00', quiet_start='22:00',
                 quiet_end='08:00', budget=120)
 NAMES = {'beijing':'北京服务器','la':'洛杉矶服务器'}
 TIME = re.compile(r'(?:[01][0-9]|2[0-3]):[0-5][0-9]')
@@ -39,6 +39,8 @@ def detail_of(sample):
     for group,label in [('sites','站点'),('services','服务')]:
         for row in sample.get(group,[]):
             status={'up':'正常','down':'异常','unknown':'待核实'}.get(row.get('status'),'待核实')
+            if row.get('expected') in ('stopped','running') and row.get('actual'):
+                status+=(' · 应停止' if row['expected']=='stopped' else ' · 应运行')+' · '+row['actual']
             extras=[]
             for k,suffix in [('latency_ms',' ms'),('days_left',' 天到期'),('version',''),('cpu','% CPU'),('restarts',' 次重启')]:
                 if row.get(k) is not None:extras.append(str(row[k])+suffix)
@@ -70,6 +72,8 @@ class Watch:
         CREATE TABLE IF NOT EXISTS archive_queue(k TEXT PRIMARY KEY,t INTEGER);
         CREATE TABLE IF NOT EXISTS memory(id TEXT PRIMARY KEY,body TEXT);
         """)
+        from .conversation_memory import setup
+        setup(self.db)
         self.cfg={**DEFAULTS,**self.get('settings',{})}
 
     def get(self,key,default=None):
@@ -92,19 +96,72 @@ class Watch:
         row=self.db.execute('SELECT n FROM usage WHERE day=?',(self.day(),)).fetchone()
         return row[0] if row else 0
 
+    def daily_limit(self):
+        override = self.get('day_limit',{})
+        if override.get('day') == self.day():
+            return override['value']
+        return self.cfg['budget']
+
     def consume(self):
-        if self.usage()>=self.cfg['budget']:
-            raise ValueError('今日模型请求已达上限，监控仍在运行。可在 MyAgent 管理调整。')
+        if self.usage()>=self.daily_limit():
+            from .assistant_controls import CONTROL_HINT
+            raise ValueError('今日模型请求已达上限，监控仍在运行。'+CONTROL_HINT)
         self.db.execute('INSERT INTO usage VALUES (?,1) ON CONFLICT(day) DO UPDATE SET n=n+1',(self.day(),))
 
     def latest(self,host):
         row=self.db.execute('SELECT t,body FROM samples WHERE host=? ORDER BY t DESC LIMIT 1',(host,)).fetchone()
         return (row[0],json.loads(row[1])) if row else (0,{})
 
+    def evaluated(self,host):
+        from .service_expectations import projected
+        t,body=self.latest(host)
+        return t,projected(self,host,t,body)
+
+    def monitor(self):
+        # Keep the metrics in the existing server feed. Only this private, user-scoped
+        # request needs the structured inventory for a drill-down.
+        hosts=[]
+        for host in self.tokens:
+            t,sample=self.evaluated(host)
+            fresh=bool(t and 0 <= self.now()-t < 210)
+            services=[]
+            for group in ('services','sites'):
+                for item in sample.get(group,[]):
+                    mark=item.get('status','unknown')
+                    expected=item.get('expected','')
+                    kind=item.get('kind') or ('site' if group=='sites' else 'service')
+                    row=dict(name=item['name'],kind=kind,status=mark if fresh else 'unknown',
+                             expected=expected,actual=item.get('actual','') if fresh else '')
+                    if fresh and group=='sites' and type(item.get('days_left')) in (float,int):
+                        row['days_left']=item['days_left']
+                    if fresh and item.get('state'):row['state']=str(item['state'])[:40]
+                    services.append(row)
+            hosts.append(dict(id=host,name=NAMES.get(host,host),fresh=fresh,
+                updated_at=stamp(t) if t else '',inventory=sample.get('inventory_status',''),services=services))
+        return dict(online=True,hosts=hosts)
+
+    def workbench(self):
+        from .autopilot import key
+        rows=self.db.execute("""SELECT * FROM events WHERE (active=1 AND
+            (subject NOT LIKE 'github.%' OR (status='等待授权' AND url<>'')))
+            OR (subject LIKE 'decision:%' AND status='待确认')
+            ORDER BY CASE WHEN approval=1 OR subject LIKE 'decision:%' THEN 0 ELSE 1 END,t DESC LIMIT 12""")
+        result=[]
+        for row in rows:
+            target=row['subject']
+            chat=target.startswith('decision:')
+            entry=dict(id=row['id'],title=row['title'],detail=row['detail'],status=row['status'],
+                       notification_key=key(row),route='chat' if chat else 'event',
+                       urgent=bool(chat or row['approval']))
+            if target.startswith('github.'):entry['task_id']=target
+            if target.startswith('offline:'):entry['host']=target.partition(':')[2]
+            result.append(entry)
+        return result
+
     def hosts(self):
         out=[]
         for host in self.tokens:
-            t,sample=self.latest(host)
+            t,sample=self.evaluated(host)
             summary,detail=detail_of(sample) if t else ('等待首次上报','')
             status='up' if t and self.now()-t<210 else 'stale'
             out.append(dict(id=host,name=NAMES.get(host,host),summary=summary,detail=detail,
@@ -138,6 +195,8 @@ class Watch:
         return out
 
     def policies(self):
+        from .service_expectations import stored
+        rules=stored(self)
         rows=[]
         if (self.path/'maintenance.installed').is_file():
             rows.append(dict(id='cleanup.beijing',name='北京服务器 · 磁盘自动清理',available=True,
@@ -146,6 +205,7 @@ class Watch:
             t,s=self.latest(host)
             for service in s.get('allowed_services',[]):
                 key='service.'+host+'.'+service
+                if rules.get(key,{}).get('expected')=='stopped':continue
                 rows.append(dict(id=key,name=NAMES.get(host,host)+' · '+service,
                        detail='连续三分钟检测失败后尝试恢复一次，半小时内不重复。',available=self.now()-t<210))
         for task in self.get('tasks',[]):
@@ -184,14 +244,21 @@ class Watch:
         if r:self.event(key,r['title'],detail,'已恢复',notify=True)
 
     def manage(self,data):
+        from .service_expectations import change,listing
+        from . import conversation_memory
         op=data.get('op','status')
+        if op=='monitor':return self.monitor()
         ident=data.get('id')
-        if op=='settings':
+        message='' if op=='status' else '已保存'
+        if op=='service_expectation':
+            message=change(self,data)
+        elif op=='settings':
             updates={k:data[k] for k in DEFAULTS if k in data}
             for k,v in updates.items():
                 if type(v)!=type(DEFAULTS[k]) or (type(v)==str and not TIME.fullmatch(v)):
                     raise ValueError('请检查时间和开关设置')
                 if k=='budget' and not 1<=v<=10000:raise ValueError('每日请求上限为 1 至 10000 次')
+            if 'budget' in updates:self.put('day_limit',{})
             self.cfg.update(updates)
             self.put('settings',self.cfg)
             if self.cfg['paused']:
@@ -200,14 +267,8 @@ class Watch:
                 self.db.execute("UPDATE events SET status='已暂停',active=0,approval=0,notify=0 WHERE status='待派发' OR approval=1")
             self.event('settings','值守设置已更新','、'.join({'paused':'自动处理','brief':'每日简报','brief_time':'简报时间',
                 'quiet_start':'静默起始','quiet_end':'静默结束','budget':'调用上限'}[k] for k in updates),'已保存')
-        elif op=='remember':
-            value=data.get('text')
-            if not isinstance(value,str) or not 1<=len(value.strip())<=300 or SENSITIVE.search(value):
-                raise ValueError('请填写 1 至 300 字的偏好或别名，请勿保存登录信息')
-            if self.db.execute('SELECT count(*) FROM memory').fetchone()[0]>=100:raise ValueError('记忆已达 100 条')
-            self.db.execute('INSERT INTO memory VALUES (?,?)',(uuid4().hex,value.strip()))
-        elif op=='forget':
-            self.db.execute('DELETE FROM memory WHERE id=?',(ident,))
+        elif op in ('remember','edit_memory','forget','memory_enabled'):
+            conversation_memory.change(self,data)
         elif op=='policy':
             item=next((r for r in self.policies() if r['id']==ident),None)
             enabled=data.get('enabled')
@@ -233,9 +294,9 @@ class Watch:
         mode='已暂停' if self.cfg['paused'] else ('值守中' if any(x['enabled'] and x['available'] for x in policies) else '仅观察')
         return dict(**self.cfg,online=True,mode=mode,updated_at=stamp(self.now()),usage=self.usage(),
                     events=self.events(),hosts=self.hosts(),policies=policies,
-                    memories=[dict(id=r[0],text=r[1]) for r in self.db.execute('SELECT * FROM memory ORDER BY rowid DESC')],
+                    memories=conversation_memory.listing(self),memory_enabled=self.get('memory_enabled',True),
                     tools=['两地巡检','网站与证书','服务与容器','故障记录','任务诊断','日程与邮件','微信步数','每日简报'],
-                    message='' if op=='status' else '已保存')
+                    service_rules=listing(self),message=message)
 
     def report(self,token,data):
         host=data.get('id')
@@ -287,12 +348,19 @@ class Watch:
         for name,info in body.get('backups',{}).items():
             self.observe('backup:'+host+':'+name,NAMES.get(host,host)+' · '+name+' 备份',
                          'up' if info.get('ok') else 'down',note='备份文件缺失、为空或超过预期时间，请检查。')
+        from .service_expectations import stored,observe_rule
+        rules=stored(self)
         for group in ('services','sites'):
             for row in body.get(group,[]):
                 label=row['name']
                 key=('service.' if group=='services' else 'site.')+host+'.'+label
                 title=NAMES.get(host,host)+' · '+label
                 action={'host':host,'service':label} if group=='services' and label in allowed else None
+                rule=rules.get(key)
+                if rule and rule['kind']==row.get('kind'):
+                    result=observe_rule(self,rule,now,body,action)
+                    if result:commands.append(result)
+                    continue
                 observed=row.get('status')
                 if group=='services' and row.get('kind')=='docker' and row.get('state')=='exited':
                     if before.get(label,{}).get('status')=='up':self.put('stopped:'+key,True)

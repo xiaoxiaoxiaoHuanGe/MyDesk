@@ -30,7 +30,7 @@ class DshPickerTest {
         val actions=mutableListOf<JsonObject>()
         compose.setContent {
             MaterialTheme {
-                EnginePanel(data,false,"",{}, {actions+=it}, {})
+                EnginePanel(data,false,"",{actions+=it},{})
             }
         }
         compose.onNodeWithText("DeepSeek").performClick()
@@ -43,24 +43,19 @@ class DshPickerTest {
     }
     @Test fun routesCanBeCheckedWithoutSwitching() {
         val actions=mutableListOf<JsonObject>()
-        compose.setContent { MaterialTheme { EnginePanel(data,false,"",{ error("意外切换") },{actions+=it},{}) } }
+        compose.setContent { MaterialTheme { EnginePanel(data,false,"",{actions+=it},{}) } }
         compose.onNodeWithText("OpenAI 线路").performClick()
         compose.onNodeWithText("710 ms").performScrollTo().assertIsDisplayed()
         compose.onNodeWithContentDescription("重新检测").performScrollTo().performClick()
         assertEquals("probe",actions.single().text("op"))
     }
-    @Test fun hostStatusReflectsServer() {
-        val info=buildJsonObject { data.forEach { (k,v)->put(k,v) }; put("runtime","host");put("mode","managed");put("la_online",true); put("tool_groups",buildJsonArray { add("域名解析") }) }
-        compose.setContent { MaterialTheme { EnginePanel(info,false,"",{}, {}, {}) } }
-        compose.onNodeWithText("运维模式").assertDoesNotExist()
-        compose.onNodeWithContentDescription("设置").performClick()
-        compose.onNodeWithText("北京在线").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("洛杉矶在线").assertIsDisplayed()
-        compose.onNodeWithText("审批模式").assertDoesNotExist()
-        compose.onNodeWithText("工具目录").performScrollTo().performClick()
-        compose.onNodeWithText("域名解析").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("图片生成").performScrollTo().performClick()
-        compose.onNodeWithText("域名解析").assertDoesNotExist()
+    @Test fun onlyThreeLinksRemainInModelPanel() {
+        val seen=mutableListOf<String>()
+        compose.setContent {MaterialTheme {AgentQuickLinks{seen.add(it)}}}
+        for(name in listOf(CONNECTIONS,DEFAULTS,MEMORY)) compose.onNodeWithText(name).performClick()
+        assertEquals(listOf(CONNECTIONS,DEFAULTS,MEMORY),seen)
+        compose.onNodeWithText("运行环境").assertDoesNotExist()
+        compose.onNodeWithText("工具目录").assertDoesNotExist()
     }
     @Test fun versionOnlyInPicker() {
         assertEquals("Sol",modelLabel("gpt-6.2-sol"))

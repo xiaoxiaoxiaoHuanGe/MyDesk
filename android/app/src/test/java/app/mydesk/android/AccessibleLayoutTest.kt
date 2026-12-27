@@ -97,7 +97,7 @@ class AccessibleLayoutTest {
     @Test @Config(fontScale=1f) fun serverManagementDefaultsToOnePanelAndSavesItsOwnApiKey() {
         var saved: JsonObject?=null
         largeContent {IntegrationSettings(buildJsonObject {},false,{value,done->saved=value;done()})}
-        compose.onNodeWithText("服务器监控").performClick()
+        compose.onNodeWithText("服务器接入").performClick()
         compose.onNodeWithText("添加服务器").performScrollTo().performClick()
         compose.onNodeWithText("1Panel v2").assertExists()
         compose.onNodeWithText("MyDesk 宿主机").assertDoesNotExist()
@@ -178,8 +178,8 @@ class AccessibleLayoutTest {
         val config=buildJsonObject {put("network",buildJsonObject {put("enabled",true);put("nodes",buildJsonArray {
             for((name,host) in listOf("家庭路由器" to "192.168.1.1","日本节点" to "jp.example.com")) add(buildJsonObject {put("name",name);put("host",host)})
         })})}
-        largeContent {WorkbenchSettings(config,false,{value,done->saved=value;done()})}
-        compose.onNodeWithText("网络连通性").performClick()
+        largeContent {IntegrationSettings(config,false,{value,done->saved=value;done()})}
+        compose.onNodeWithText("网络监控目标").assertIsDisplayed().performClick()
         compose.onAllNodes(hasSetTextAction()).assertCountEquals(1)
         compose.onNode(hasText("搜索节点名称或地址") and hasSetTextAction()).performTextReplacement("jp.example")
         compose.onNodeWithText("家庭路由器").assertDoesNotExist()
@@ -206,8 +206,8 @@ class AccessibleLayoutTest {
     @Test @Config(fontScale=1f) fun networkNodesCanBeEditedAddedAndRemovedWithoutTextLines() {
         var saved: JsonObject?=null
         val config=buildJsonObject {put("network",buildJsonObject {put("enabled",true);put("nodes",buildJsonArray {add(buildJsonObject {put("name","旧节点");put("host","old.example.com")})})})}
-        largeContent {WorkbenchSettings(config,false,{value,done->saved=value;done()})}
-        compose.onNodeWithText("网络连通性").performClick()
+        largeContent {IntegrationSettings(config,false,{value,done->saved=value;done()})}
+        compose.onNodeWithText("网络监控目标").assertIsDisplayed().performClick()
         fun fill(label: String,value: String) {compose.onNode(hasText(label) and hasSetTextAction()).performScrollTo().performTextReplacement(value)}
         fun add(name: String,host: String) {
             compose.onNodeWithTag("settings-fields").performScrollToNode(hasText("添加节点"))
@@ -242,7 +242,7 @@ class AccessibleLayoutTest {
         compose.onNodeWithText("通用任务超期规则").assertDoesNotExist()
         compose.onNodeWithText("高级设置").assertDoesNotExist()
         compose.onNodeWithText("时区与历史保留").assertExists()
-        compose.onNodeWithText("网络连通性").assertExists()
+        compose.onNodeWithText("网络监控目标").assertDoesNotExist()
     }
 
     @Test @Config(fontScale=1f) fun eachGitHubTaskHasAVisibleTimeoutAndSavingPreservesOtherTasks() {

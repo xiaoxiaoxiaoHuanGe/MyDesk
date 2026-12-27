@@ -10,6 +10,7 @@ from aiohttp import web
 
 from .billing import METER
 from .dsh_transport import ORIGINS, stream_model
+from .public_timeline import PublicTimeline
 
 LIMIT=32*1024*1024
 
@@ -114,6 +115,10 @@ async def run_native(ws,task,cfg,tools,progress,image,more,errors):
     done=False
     final=''
     stream={}
+    journey=progress if isinstance(progress,PublicTimeline) else None
+    finished=set()
+    operations={'commandExecution':'运行工作区命令','fileChange':'更新工作区文件',
+                'webSearch':'查询公开资料','mcpToolCall':'调用外部工具'}
     seen=set()
     seq=10
     try:
@@ -136,13 +141,18 @@ async def run_native(ws,task,cfg,tools,progress,image,more,errors):
                 seen.add(info['callId'])
                 if len(seen)>128:raise ValueError('本轮工具调用已达上限')
                 name=info['tool'][5:]
-                progress(tools.label(name),'')
+                action_id=('desk',info['callId'])
+                if journey:journey.start(action_id,tools.label(name))
+                else:progress(tools.label(name),'')
                 try:
                     data=await tools.invoke(name,info['arguments'])
                     ok=True
                 except ValueError as exc:
                     data=str(exc)[:200]
                     ok=False
+                if journey:
+                    accepted=ok and not (isinstance(data,dict) and (data.get('ok') is False or data.get('error')))
+                    journey.end(action_id,accepted)
                 if info.get('supportedResultFormat')=='structuredContent':
                     out=dict(success=True,structuredContent=data) if ok else dict(success=False,errorMessage=data)
                 else:
@@ -153,13 +163,31 @@ async def run_native(ws,task,cfg,tools,progress,image,more,errors):
             if info.get('threadId')!=tid or info.get('turnId',turn_id)!=turn_id:continue
             if method=='item/agentMessage/delta':
                 key=info.get('itemId')
+                if key in finished:continue
                 stream[key]=(stream.get(key,'')+info.get('delta',''))[:18000]
-                progress('Codex 正在回复',stream[key])
+                if journey:journey.message(key,stream[key])
+                else:progress('Codex 正在回复',stream[key])
+            elif method=='item/started' and journey:
+                item=info.get('item',{})
+                if item.get('type') in operations and item.get('id'):
+                    journey.start(('native',item['id']),operations[item['type']])
             elif method=='item/completed':
                 item=info['item']
                 kind=item.get('type')
-                if kind=='agentMessage' and item.get('phase')!='commentary':
-                    final=item.get('text','')[:18000]
+                key=item.get('id')
+                if key and key in finished:continue
+                if key:finished.add(key)
+                if kind in operations and journey:
+                    token=('native',key)
+                    if token not in journey.pending:journey.start(token,operations[kind])
+                    good=item.get('status') not in ('failed','declined','cancelled','canceled','aborted') and item.get('exitCode') in (None,0) and not item.get('error')
+                    journey.end(token,good)
+                if kind=='agentMessage':
+                    body=(item.get('text') or stream.get(key,'')).strip()[:18000]
+                    commentary=item.get('phase')=='commentary'
+                    if journey:
+                        journey.message(key,body,completed=True,commentary=commentary)
+                    if not commentary:final=body
                 elif kind=='commandExecution':
                     tools.trace.append('Codex · 工作区命令 · 退出码 '+str(item.get('exitCode','未知')))
                 elif kind=='fileChange':
@@ -167,7 +195,10 @@ async def run_native(ws,task,cfg,tools,progress,image,more,errors):
             elif method=='turn/completed' and info['turn']['id']==turn_id:
                 done=True
                 if errors:raise ValueError(errors[0])
-                if info['turn']['status']!='completed' or not final.strip():
+                # A normal empty assistant message is still an error. Only a successful
+                # server-side check is allowed to finish without a visible final answer.
+                verified=isinstance(getattr(tools,'silent_check',None),dict)
+                if info['turn']['status']!='completed' or (not final.strip() and not verified):
                     raise ValueError('Codex 未返回完整答复，请查看执行记录')
                 return final
     finally:
@@ -229,8 +260,14 @@ async def chat_tools(task,cfg,tools,meter,progress,router,more):
         messages.append(reply)
         for call in calls.values():
             f=call['function']
-            progress(tools.label(f['name']),'')
+            timeline=progress if isinstance(progress,PublicTimeline) else None
+            if timeline:timeline.start(call['id'],tools.label(f['name']))
+            else:progress(tools.label(f['name']),'')
             try:result=await tools.invoke(f['name'],json.loads(f['arguments']))
-            except ValueError as exc:result=str(exc)[:200]
+            except ValueError as exc:
+                result=str(exc)[:200]
+                if timeline:timeline.end(call['id'],False)
+            else:
+                if timeline:timeline.end(call['id'],not (isinstance(result,dict) and (result.get('ok') is False or result.get('error'))))
             messages.append(dict(role='tool',tool_call_id=call['id'],content=encode(result)))
     raise ValueError('本阶段模型调用已达上限')

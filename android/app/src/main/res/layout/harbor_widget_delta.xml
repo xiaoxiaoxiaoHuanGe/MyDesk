@@ -1,0 +1,73 @@
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/df_open" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:background="@drawable/widget_background" android:clipToOutline="true">
+    <ImageView android:id="@+id/df_bg" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:importantForAccessibility="no" android:scaleType="fitXY" android:src="@drawable/widget_background" />
+    <ImageView android:id="@+id/harbor_water" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:importantForAccessibility="no" android:scaleType="centerCrop" />
+    <LinearLayout android:id="@+id/harbor_delta_body" android:layout_width="match_parent" android:layout_height="match_parent"
+        android:orientation="vertical" android:paddingHorizontal="12dp" android:paddingVertical="4dp">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1.55" android:gravity="center_vertical">
+            <ImageView android:id="@+id/harbor_emblem" android:layout_width="21dp" android:layout_height="21dp"
+            android:layout_marginEnd="4dp" android:importantForAccessibility="no" android:scaleType="fitCenter" />
+            <TextView android:id="@+id/df_title" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent"
+                android:maxLines="1" android:textStyle="bold" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="10sp"
+                android:autoSizeMaxTextSize="17sp" android:ellipsize="end" android:gravity="center_vertical" />
+            <ImageView android:id="@+id/df_refresh" android:background="@drawable/harbor_tap" android:layout_width="24dp" android:layout_height="match_parent"
+                android:padding="4dp" android:src="@drawable/harbor_refresh" android:contentDescription="刷新行情" />
+        </LinearLayout>
+        <TextView android:id="@+id/harbor_rule" android:layout_width="match_parent" android:layout_height="1dp"
+            android:importantForAccessibility="no" />
+        <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+            android:gravity="center_vertical">
+            <ImageView android:id="@+id/harbor_station_0" android:layout_width="19dp" android:layout_height="match_parent"
+                android:layout_marginEnd="4dp" android:scaleType="fitCenter" android:importantForAccessibility="no"/>
+            <TextView android:id="@+id/df_0" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent"
+                android:gravity="center_vertical" android:ellipsize="end" android:maxLines="1" android:textSize="12sp" />
+            <TextView android:id="@+id/harbor_profit_0" android:layout_width="wrap_content" android:layout_height="match_parent"
+                android:layout_marginStart="4dp" android:textStyle="bold" android:gravity="center_vertical" android:textSize="12sp" android:singleLine="true" />
+        </LinearLayout>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+            android:gravity="center_vertical">
+            <ImageView android:id="@+id/harbor_station_1" android:layout_width="19dp" android:layout_height="match_parent"
+                android:layout_marginEnd="4dp" android:scaleType="fitCenter" android:importantForAccessibility="no"/>
+            <TextView android:id="@+id/df_1" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent"
+                android:gravity="center_vertical" android:ellipsize="end" android:maxLines="1" android:textSize="12sp" />
+            <TextView android:id="@+id/harbor_profit_1" android:layout_width="wrap_content" android:layout_height="match_parent"
+                android:layout_marginStart="4dp" android:textStyle="bold" android:gravity="center_vertical" android:textSize="12sp" android:singleLine="true" />
+        </LinearLayout>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+            android:gravity="center_vertical">
+            <ImageView android:id="@+id/harbor_station_2" android:layout_width="19dp" android:layout_height="match_parent"
+                android:layout_marginEnd="4dp" android:scaleType="fitCenter" android:importantForAccessibility="no"/>
+            <TextView android:id="@+id/df_2" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent"
+                android:gravity="center_vertical" android:ellipsize="end" android:maxLines="1" android:textSize="12sp" />
+            <TextView android:id="@+id/harbor_profit_2" android:layout_width="wrap_content" android:layout_height="match_parent"
+                android:layout_marginStart="4dp" android:textStyle="bold" android:gravity="center_vertical" android:textSize="12sp" android:singleLine="true" />
+        </LinearLayout>
+        <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+            android:gravity="center_vertical">
+            <ImageView android:id="@+id/harbor_station_3" android:layout_width="19dp" android:layout_height="match_parent"
+                android:layout_marginEnd="4dp" android:scaleType="fitCenter" android:importantForAccessibility="no"/>
+            <TextView android:id="@+id/df_3" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent"
+                android:gravity="center_vertical" android:ellipsize="end" android:maxLines="1" android:textSize="12sp" />
+            <TextView android:id="@+id/harbor_profit_3" android:layout_width="wrap_content" android:layout_height="match_parent"
+                android:layout_marginStart="4dp" android:textStyle="bold" android:gravity="center_vertical" android:textSize="12sp" android:singleLine="true" />
+        </LinearLayout>
+        <LinearLayout android:id="@+id/harbor_codes" android:layout_width="match_parent" android:layout_height="0dp"
+            android:layout_weight="2.7" android:orientation="vertical" android:visibility="gone">
+            <TextView android:id="@+id/df_daily" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+                android:gravity="center_vertical" android:maxLines="1" android:ellipsize="end" android:autoSizeTextType="uniform"
+                android:autoSizeMinTextSize="10sp" android:autoSizeMaxTextSize="14sp" />
+            <TextView android:id="@+id/df_codes1" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+                android:gravity="center_vertical" android:maxLines="1" android:ellipsize="end" android:autoSizeTextType="uniform"
+                android:autoSizeMinTextSize="10sp" android:autoSizeMaxTextSize="14sp" />
+            <TextView android:id="@+id/df_codes2" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+                android:gravity="center_vertical" android:maxLines="1" android:ellipsize="end" android:autoSizeTextType="uniform"
+                android:autoSizeMinTextSize="10sp" android:autoSizeMaxTextSize="14sp" />
+        </LinearLayout>
+        <TextView android:id="@+id/df_time" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="0.95"
+            android:gravity="center_vertical" android:ellipsize="end" android:maxLines="1" android:autoSizeTextType="uniform"
+            android:autoSizeMinTextSize="8sp" android:autoSizeMaxTextSize="11sp"/>
+    </LinearLayout>
+</FrameLayout>

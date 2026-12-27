@@ -19,14 +19,11 @@ internal fun taskStatus(task: JsonObject): String {
     }
 }
 
-@Composable internal fun TaskDetail(task: JsonObject,zone: String,onClose: ()->Unit,history: ()->Unit,ask: ((String)->Unit)? = null) {
+@Composable internal fun TaskDetail(task: JsonObject,zone: String,onClose: ()->Unit,history: (()->Unit)?=null) {
     AlertDialog(onDismissRequest=onClose,title={Text(task.text("task_name"))},text={LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp)) {
         item {Text("状态：${taskStatus(task)}")}
         item {Text(task.text("message"))}
         item {Text("最近执行：${date(task.text("timestamp",""),zone)}")}
         if(task.text("source","").isNotBlank()) item {Text("来源：${task.text("source")}")}
-        if (ask != null) item {
-            TextButton({ ask("请只读核对自动任务「${task.text("task_name").take(100)}」的业务结果、通知和后续处理。") }) { Text("询问 MyAgent") }
-        }
-    }},confirmButton={TextButton(history) {Text("查看此任务历史")}},dismissButton={TextButton(onClose) {Text("关闭")}})
+    }},confirmButton={if(history!=null)TextButton(history) {Text("查看此任务历史")}},dismissButton={TextButton(onClose) {Text("关闭")}})
 }

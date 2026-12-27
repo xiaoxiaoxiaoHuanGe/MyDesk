@@ -1,19 +1,27 @@
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/df_open"
-    android:layout_width="match_parent" android:layout_height="match_parent">
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/df_open" android:layout_width="match_parent" android:layout_height="match_parent">
     <ImageView android:id="@+id/df_bg" android:layout_width="match_parent" android:layout_height="match_parent"
-        android:scaleType="fitXY" android:src="@drawable/widget_background" android:importantForAccessibility="no"/>
+        android:src="@drawable/paper_widget_edge" android:scaleType="fitXY" android:importantForAccessibility="no"/>
+    <include layout="@layout/paper_widget_paper"/>
     <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent"
-        android:orientation="vertical" android:paddingHorizontal="9dp" android:paddingVertical="6dp">
-    <LinearLayout android:layout_width="match_parent" android:layout_height="26dp" android:gravity="center_vertical">
-        <TextView android:id="@+id/df_title" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
-           android:singleLine="true" android:textStyle="bold" android:textSize="14sp" android:text="特勤处制造"/>
-        <ImageView android:id="@+id/df_refresh" android:layout_width="28dp" android:layout_height="26dp" android:padding="3dp"
-           android:src="@drawable/df_refresh" android:contentDescription="刷新行情"/>
-    </LinearLayout>
-    <TextView android:id="@+id/df_0" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:gravity="center_vertical" android:textSize="11sp" android:singleLine="true" android:ellipsize="end"  android:text="技术中心  ·  —"/>
-    <TextView android:id="@+id/df_1" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:gravity="center_vertical" android:textSize="11sp" android:singleLine="true" android:ellipsize="end"  android:text="工作台  ·  —"/>
-    <TextView android:id="@+id/df_2" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:gravity="center_vertical" android:textSize="11sp" android:singleLine="true" android:ellipsize="end"  android:text="制药台  ·  —"/>
-    <TextView android:id="@+id/df_3" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" android:gravity="center_vertical" android:textSize="11sp" android:singleLine="true" android:ellipsize="end"  android:text="防具台  ·  —"/>
-    <TextView android:id="@+id/df_time" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:textSize="10sp" android:singleLine="true" android:ellipsize="end"  android:text="三角洲行动"/>
+        android:orientation="vertical" android:paddingStart="8dp" android:paddingEnd="6dp" android:paddingVertical="4dp">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1.65"
+            android:gravity="center_vertical">
+            <ImageView android:id="@+id/paper_stamp" android:layout_width="18dp" android:layout_height="18dp"
+                android:src="@drawable/paper_widget_delta_s" android:importantForAccessibility="no" android:layout_marginEnd="2dp"/>
+            <TextView android:id="@+id/df_title" android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent"
+                android:textColor="#8C432C" android:gravity="center_vertical" android:textSize="14sp" android:textStyle="bold"
+                android:text="三角洲行动" android:maxLines="1" android:ellipsize="end" android:fontFeatureSettings="tnum"
+                android:includeFontPadding="false" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="9sp" android:autoSizeMaxTextSize="14sp" android:autoSizeStepGranularity="1sp"/>
+            <ImageView android:id="@+id/df_refresh" android:layout_width="23dp" android:layout_height="match_parent"
+                android:paddingHorizontal="3dp" android:paddingVertical="2dp"
+                android:src="@drawable/paper_refresh" android:contentDescription="刷新行情与密码"/>
+        </LinearLayout>
+        <TextView android:id="@+id/paper_rule" android:layout_width="match_parent" android:layout_height="1dp"
+            android:importantForAccessibility="no" android:background="#DDD8CB"/>
+        <include layout="@layout/paper_delta_rows"/>
+        <TextView android:id="@+id/df_time" android:layout_width="match_parent" android:layout_height="0dp"
+            android:layout_weight="1" android:textSize="11sp" android:maxLines="1" android:gravity="center_vertical"
+            android:includeFontPadding="false" android:ellipsize="end" android:autoSizeTextType="uniform" android:autoSizeMinTextSize="9sp" android:autoSizeMaxTextSize="11sp" android:autoSizeStepGranularity="1sp"/>
     </LinearLayout>
 </FrameLayout>

@@ -47,7 +47,7 @@ import kotlinx.serialization.json.*
         when(section) {
             0->item {
                 DeskCard("") {
-                    if(snapshot.obj("configured").text("github")!="true") Text("请先在设置中连接步数工作流",style=MaterialTheme.typography.bodySmall)
+                    if(snapshot.obj("configured").text("github")!="true") Text("点右上角铅笔接入步数工作流",style=MaterialTheme.typography.bodySmall)
                     StepPlanEditor(plan,busy,snapshot.obj("configured").text("github")=="true",command,onClose={onSection(2)})
                 }
             }

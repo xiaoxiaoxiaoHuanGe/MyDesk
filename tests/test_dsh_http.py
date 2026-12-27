@@ -25,7 +25,8 @@ class EndToEnd(unittest.IsolatedAsyncioTestCase):
         self.s=Service(self.root/'test-agent',link,{},'mydesk',bridge=self.root)
         await self.s.start(background=False)
         self.addAsyncCleanup(self.s.close)
-        self.s.assistant.store.save('mydesk',dict(model='test',proxy='',api_key='example-private-value',base_url='https://api.openai.com/v1'))
+        self.fixture_key=uuid4().hex
+        self.s.assistant.store.save('mydesk',dict(model='test',proxy='',api_key=self.fixture_key,base_url='https://api.openai.com/v1'))
         self.client=TestClient(TestServer(create_app(desk,scheduling=False)))
         await self.client.start_server()
         self.addAsyncCleanup(self.client.close)
@@ -39,7 +40,7 @@ class EndToEnd(unittest.IsolatedAsyncioTestCase):
         response=await self.client.post('/api/assistant/'+action,json=body,headers=self.headers)
         self.assertEqual(response.status,200)
         answer=await response.json()
-        self.assertNotIn('example-private-value',str(answer))
+        self.assertNotIn(self.fixture_key,str(answer))
         return answer
 
     async def result(self,key):
@@ -83,3 +84,46 @@ class EndToEnd(unittest.IsolatedAsyncioTestCase):
         self.assertIn('今天',old['reply'])
         self.mock.assert_awaited_once()
         self.assertEqual(len((await self.client.app[STATE]['runtime'].snapshot())['reminders']),1)
+
+    async def test_public_message_stays_visible_via_http_and_unix_bridge(self):
+        entered=asyncio.Event()
+        advance=asyncio.Event()
+        async def blocked(*args,**kwargs):
+            emit=args[6]
+            emit("正在回复","先核对结果")
+            emit.start("tool-a","检查任务")
+            entered.set()
+            await advance.wait()
+            emit.end("tool-a",True)
+            emit("正在回复","再检查通知")
+            emit.start("tool-b","检查通知")
+            emit.end("tool-b",True)
+            return "检查完成"
+        self.mock.side_effect=blocked
+        uid=uuid4().hex
+        row=await self.post('start',text="查看工作台",provider="openai",request_id=uid)
+        try:
+            await asyncio.wait_for(entered.wait(),10)
+            for _ in range(3):
+                current=await self.post('progress',request_id=uid)
+                self.assertEqual(current['timeline'][0]['text'],'先核对结果')
+                self.assertEqual(current['timeline'][1]['status'],'running')
+                self.assertEqual(current['reply'],'')
+            active=(await self.post('engine',op='status',runtime_protocol=2))['active']
+            self.assertEqual(current['timeline'],active['timeline'])
+        finally:
+            advance.set()
+        done=await self.result(uid)
+        self.assertEqual(done['state'],'done')
+        history=await self.post('history',session_id=row['session_id'])
+        self.assertEqual(history['messages'][-1]['timeline'],done['timeline'])
+        self.assertEqual([r['text'] for r in done['timeline']],['先核对结果','检查任务','再检查通知','检查通知'])
+        self.mock.assert_awaited_once()
+
+    async def test_monitor_is_readonly_and_command_pages_work(self):
+        self.assertEqual((await self.post('manage',op='monitor'))['hosts'],[])
+        for i in range(2):
+            r=await self.client.post('/api/command',headers=self.headers,json={'action':'task/page','payload':{'task_id':'demo','page':1}})
+            self.assertEqual(r.status,200)
+            self.assertEqual((await r.json())['total'],0)
+        self.mock.assert_not_awaited()

@@ -4,13 +4,11 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -70,7 +68,10 @@ internal fun reminderEdit(item:Reminder,title:String,at:Instant?,rule:ReminderRe
             verticalArrangement=Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment=Alignment.CenterVertically) {
                 Text(if(full)"编辑提醒" else "修改时间",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
-                IconButton(close){Icon(Icons.Default.Close,"关闭编辑")}
+                IconButton(close){
+                    if(isHarbor()) Icon(painterResource(R.drawable.harbor_close),"关闭编辑",Modifier.size(20.dp))
+                    else Icon(painterResource(R.drawable.paper_close),"关闭编辑",Modifier.size(20.dp))
+                }
             }
             if(full) DeskTextField(title,{if(it.length<=200)title=it},label={Text("提醒事项")},singleLine=true,modifier=Modifier.fillMaxWidth())
             else Text(item.title,style=MaterialTheme.typography.titleMedium)
@@ -79,7 +80,10 @@ internal fun reminderEdit(item:Reminder,title:String,at:Instant?,rule:ReminderRe
                     val day=today.plusDays(index.toLong())
                     DeskThemeChip(label,date==day,{epoch=day.toEpochDay();adjusted=true},Modifier.weight(1f))
                 }
-                IconButton({calendar=true}){Icon(Icons.Default.DateRange,"选择日期")}
+                IconButton({calendar=true}){
+                    if(isHarbor()) androidx.compose.foundation.Image(painterResource(R.drawable.harbor_calendar),"选择日期",Modifier.size(29.dp))
+                    else androidx.compose.foundation.Image(painterResource(R.drawable.paper_calendar),"选择日期",Modifier.size(29.dp))
+                }
             }
             key(reset) {
                 DeskReminderTimePicker(today,0,hour,minute,!busy,{},{hour=it;adjusted=true},{minute=it;adjusted=true},showDate=false)

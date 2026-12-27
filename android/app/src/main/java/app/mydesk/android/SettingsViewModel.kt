@@ -10,7 +10,11 @@ data class SettingsState(val config: JsonObject?=null,val busy: Boolean=false,va
 class SettingsViewModel(private val graph: AppGraph): ViewModel() {
     private val mutable=MutableStateFlow(SettingsState())
     val state=mutable.asStateFlow()
-    fun reload()=perform {val config=withContext(Dispatchers.IO) {graph.settings()};mutable.update {it.copy(config=config)}}
+    fun reload(fresh:Boolean=false)=perform {
+        if(fresh)mutable.update {it.copy(config=null)}
+        val config=withContext(Dispatchers.IO) {graph.settings()}
+        mutable.update {it.copy(config=config)}
+    }
     fun save(value: JsonObject,onSaved: ()->Unit)=perform {
         withContext(Dispatchers.IO) {graph.settings(value)}
         val current=withContext(Dispatchers.IO) {graph.settings()}

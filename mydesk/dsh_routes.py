@@ -39,6 +39,28 @@ class Router:
             return config['proxy']
         return 'http://127.0.0.1:'+str(self.paths[self.current]['port'])
 
+    async def alternate(self, config, failed):
+        """Choose a different, tested egress for this request only. Never bypass the proxy."""
+        if config['base_url'].rstrip('/') != DEFAULTS['base_url'] or config['proxy'] != DEFAULTS['proxy']:
+            return None
+        routes = {f"http://127.0.0.1:{p['port']}":p for p in self.paths}
+        if failed not in routes:
+            return None
+        now = time.time()
+        candidates = {url:p for url,p in routes.items() if url!=failed and
+                      (not p['ts'] or p['ms'] is not None or now-p['ts']>600)}
+        if not candidates:
+            return None
+        # The normal background loop samples backups every ten minutes. Re-check older
+        # results without keys or a billable payload before using them for failover.
+        async def latency(p):
+            if p['ms'] is not None and 0 <= now-p['ts'] < 90:
+                return p['ms']
+            return await self.probe(p['port'])
+        measurements = await asyncio.gather(*(latency(p) for p in candidates.values()),return_exceptions=True)
+        healthy = [(ms,url) for ms,url in zip(measurements,candidates) if type(ms) is int and ms >= 0]
+        return min(healthy)[1] if healthy else None
+
     def status(self):
         return dict(current=self.paths[self.current]['name'],outage=self.outage,paths=[
             {k:r[k] for k in ('name','ms','ts')} for r in self.paths])

@@ -5,13 +5,38 @@ import android.content.Context
 import android.os.Build
 import androidx.work.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.*
 import kotlinx.serialization.json.*
 import okhttp3.*
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-class MyDeskApp: Application() { val graph by lazy { AppGraph(this) } }
+class MyDeskApp: Application() {
+    private val graphRef=lazy { AppGraph(this) }
+    val graph by graphRef
+    private var nightMask=0
+
+    override fun onCreate() {
+        super.onCreate()
+        nightMask=resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val night=newConfig.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK
+        if(night==nightMask) return
+        nightMask=night
+        if(!graphRef.isInitialized()) return
+        val state=graph.state.value
+        if(state.ready && state.style!=DeskStyle.PAPER && state.theme=="system") graph.scope.launch {
+            DeskWidget.refresh(graph)
+            CardWidgets.render(graph)
+            DeltaWidget.render(graph)
+            ReminderWidgets.refresh(graph)
+        }
+    }
+}
 val Context.graph: AppGraph get()=(applicationContext as MyDeskApp).graph
 
 data class HomeState(val snapshot: JsonObject?=null,val reminders: List<Reminder> = emptyList(),val queued: Int=0,
@@ -19,7 +44,8 @@ data class HomeState(val snapshot: JsonObject?=null,val reminders: List<Reminder
     val ready: Boolean=false,val message: String="",val pushStatus: JsonObject?=null,val deviceName: String="",val syncing: Boolean=false,val realtimeConnected: Boolean=false,
     val realtimeStatus: RealtimeStatus=RealtimeStatus.CONNECTING,val notice: String="",
     val seenMessages: Set<String> = emptySet(),
-    val operations: Set<String> = emptySet(),val previewVerse:JsonObject?=null) {
+    val operations: Set<String> = emptySet(),val previewVerse:JsonObject?=null,
+    val style: DeskStyle = DeskStyle.PAPER) {
     val busy: Boolean get() = operations.any { !it.startsWith("ack:") && !it.startsWith("background:") }
     fun acknowledging(token: String) = "ack:$token" in operations
     fun editingReminder(id: String) = "reminder:$id" in operations
@@ -90,12 +116,18 @@ class AppGraph(val context: Context,val prefs: AppPrefs=AppPrefs(context)) {
         scope.launch {
             prefs.initialize()
             prefs.flow.collect { value ->
+                if (ready.isCompleted && (phone.theme!=value.theme || phone.style!=value.style)
+                    && phone.copy(theme=value.theme,style=value.style)==value) {
+                    phone=value
+                    mutable.update { it.copy(theme=value.theme,style=value.style) }
+                    return@collect
+                }
                 val changed=value.server != phone.server
                 phone=value
                 if(changed) updates.reset()
                 if (changed || client == null) client=value.server.takeIf { it.isNotEmpty() }?.let { MyDeskApi(it,SecureVault(context,it),http) }
                 val seen=readStore.getStringSet("read",emptySet()).orEmpty().toSet()
-                mutable.update { it.copy(server=value.server,theme=value.theme,seenMessages=seen,
+                mutable.update { it.copy(server=value.server,theme=value.theme,style=value.style,seenMessages=seen,
                     deviceName=value.deviceName,ready=true,authenticated=client?.vault?.cookie?.isNotEmpty() == true) }
                 if (!ready.isCompleted) ready.complete(Unit)
                 realtime.refresh()
@@ -133,8 +165,10 @@ class AppGraph(val context: Context,val prefs: AppPrefs=AppPrefs(context)) {
     }
 
     // Local appearance saving does not own the global business-operation progress state.
-    fun setTheme(value: String)=scope.launch {
-        try {prefs.theme(value)}
+    fun setTheme(value: String)=saveAppearance { prefs.theme(value) }
+    fun setStyle(value: DeskStyle)=saveAppearance { prefs.style(value) }
+    private fun saveAppearance(save:suspend ()->Unit)=scope.launch {
+        try {save()}
         catch (cancel: CancellationException) {throw cancel}
         catch (error: Exception) {mutable.update {it.copy(message="外观设置未能保存，请重试")}}
     }
@@ -241,6 +275,7 @@ class AppGraph(val context: Context,val prefs: AppPrefs=AppPrefs(context)) {
     internal fun assistantSession(): MyDeskApi? = client?.takeIf { state.value.authenticated }
 
     @Synchronized private fun resetReadState() {
+        previewCache.evictAll()
         readStore.edit().clear().apply()
         mutable.update { it.copy(seenMessages=emptySet()) }
     }
@@ -260,9 +295,38 @@ class AppGraph(val context: Context,val prefs: AppPrefs=AppPrefs(context)) {
         check(client===active&&state.value.authenticated&&active.vault.cookie==cookie) {"会话已变化，请重试"}
         result
     }
-    suspend fun mailDetail(account: String,uid: String): JsonObject {
-        require(account.matches(Regex("[A-Za-z0-9_-]{1,64}")) && uid.matches(Regex("[0-9]{1,10}"))) {"邮件标识无效"}
-        return inboxRequest("/api/mail/$account/$uid")
+    // Plain text only in this process. A session change or mailbox epoch change invalidates the key.
+    private val previewCache=android.util.LruCache<String, Pair<Long,JsonObject>>(24)
+    private val previewLocks=List(8){kotlinx.coroutines.sync.Mutex()}
+    private fun previewKey(id:String,validity:String,accountEmail:String):String? {
+        val api=assistantSession() ?: return null
+        if(api.vault.cookie.isBlank())return null
+        return sha256(listOf(api.base,api.vault.cookie,accountEmail,id,validity).joinToString("|").toByteArray())
+    }
+    private fun cached(key:String):JsonObject? {
+        val pair=previewCache.get(key)?:return null
+        if(android.os.SystemClock.elapsedRealtime()-pair.first in 0 until 30*60*1000L)return pair.second
+        previewCache.remove(key)
+        return null
+    }
+    internal fun cachedMail(row:JsonObject):JsonObject?=
+        previewKey(row.text("id"),row.text("uidvalidity",""),row.text("account_email",""))?.let(::cached)
+
+    suspend fun mailDetail(account: String,uid: String,validity:String="",accountEmail:String=""): JsonObject {
+        require(account.matches(Regex("[A-Za-z0-9_-]{1,64}")) && uid.matches(Regex("[0-9]{1,10}"))
+            && validity.matches(Regex("[0-9]{0,16}"))) {"邮件标识无效"}
+        val id="$account:$uid"
+        val key=previewKey(id,validity,accountEmail)?:error("请先登录")
+        val lock=previewLocks[key.first().code % previewLocks.size]
+        return lock.withLock {
+            check(key==previewKey(id,validity,accountEmail)){"登录状态已更新"}
+            cached(key)?.let {return@withLock it}
+            val suffix=if(validity.isBlank())"" else "?validity=$validity"
+            val result=inboxRequest("/api/mail/$account/$uid$suffix")
+            check(key==previewKey(id,validity,accountEmail)){"登录状态已更新"}
+            if("body" in result)previewCache.put(key,android.os.SystemClock.elapsedRealtime() to result)
+            result
+        }
     }
     suspend fun readInbox(payload: JsonObject) {
         repo.readInbox(payload);requestSync();runCatching {sync()}
@@ -279,15 +343,6 @@ class AppGraph(val context: Context,val prefs: AppPrefs=AppPrefs(context)) {
         val value=InputRules.deviceName(name)
         authorized {repo.renameDevice(value)}
         prefs.deviceName(value)
-    }
-    suspend fun previewQrLogin(raw: String): QrLoginPreview=authorized {
-        ready.await()
-        (client ?: error("请先登录")).previewQrLogin(raw)
-    }
-    suspend fun confirmQrLogin(code: QrLoginCode,approve: Boolean)=authorized {
-        ready.await()
-        (client ?: error("请先登录")).confirmQrLogin(code,approve)
-        mutable.update {it.copy(message=if(approve) "已允许电脑登录" else "已取消电脑登录")}
     }
     suspend fun changePassword(current: String,password: String) {
         ready.await()

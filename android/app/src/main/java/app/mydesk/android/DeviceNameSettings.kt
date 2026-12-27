@@ -10,17 +10,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Edit
 
-@Composable internal fun DeviceNameSettings(current: String,busy: Boolean,save: (String,()->Unit)->Unit,serverError: String,embedded: Boolean=false,scan: ()->Unit={}) {
+@Composable internal fun DeviceNameSettings(current: String,busy: Boolean,save: (String,()->Unit)->Unit,serverError: String,embedded: Boolean=false) {
     var editing by rememberSaveable {mutableStateOf(false)}
     val deviceRow: @Composable ()->Unit={
         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-            if(embedded) Icon(SettingsGlyphs.Phone,null,modifier=Modifier.size(24.dp),tint=MaterialTheme.colorScheme.onSurfaceVariant)
+            if(embedded && isPrism()) PrismIcon(PrismArt.PHONE,26.dp)
+            else if(embedded) androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(
+                if(isHarbor()) R.drawable.harbor_device else R.drawable.paper_device),null,Modifier.size(30.dp))
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)) {
                 if(embedded) Text("本机设备",style=MaterialTheme.typography.titleSmall)
                 Text(current.ifBlank {"Android 手机"},style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            IconButton({editing=true},enabled=!busy,modifier=Modifier.size(48.dp)) {Icon(Icons.Default.Edit,contentDescription="编辑设备名称")}
-            IconButton(scan,enabled=!busy,modifier=Modifier.size(48.dp)) {Icon(SettingsGlyphs.Scan,contentDescription="扫一扫")}
+            IconButton({editing=true},enabled=!busy,modifier=Modifier.size(48.dp)) {DeskSymbol(Icons.Default.Edit,R.drawable.harbor_edit,"编辑设备名称")}
         }
     }
     if(embedded) deviceRow() else DeskCard("本机设备") {deviceRow()}

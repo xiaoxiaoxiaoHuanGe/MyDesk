@@ -59,14 +59,19 @@ class Operator(Assistant):
         w=self.watch
         text=turn['text'].strip()
         ctx=turn['context']
+        from .assistant_controls import direct
+        command=direct(w,text)
+        if command is not None:
+            return command
         previous=ctx.get('diagnosis','')
         if re.fullmatch(r'(?:你|帮我)?(?:都)?(?:记住了什么|记得什么|查看记忆|记住了哪些事)[？?。]?',text):
             rows=w.manage({})['memories']
             return _reply('\n'.join('· '+r['text'] for r in rows) or '还没有保存长期记忆。')
-        if text.startswith(('记住，','记住：','请记住，','帮我记住，')) and not NO_WRITE.search(text):
+        if (text.startswith(('记住，','记住：','请记住，','帮我记住，')) and not NO_WRITE.search(text)
+                and not (HARNESS_TURN.get() is not None and re.search('服务|容器|运行|停止|启动|告警|监控|异常',text))):
             note=re.split('[，：]',text,1)[1].strip()
             w.manage(dict(op='remember',text=note))
-            return _reply('已记住。可在 MyAgent 管理查看和删除。',changed=True)
+            return _reply('已记住。可在 MyAgent 的长期记忆中查看和编辑。',changed=True)
         if re.fullmatch(r'(?:帮我)?(?:开启|恢复|暂停|关闭|取消)(?:每日|每天的?)?(?:简报|早报)[。！]?',text):
             on=text.lstrip('帮我').startswith(('开启','恢复'))
             w.manage(dict(op='settings',brief=on))
@@ -114,7 +119,7 @@ class Operator(Assistant):
         for h in w.hosts():
             host=h['id']
             if selected and host not in selected:continue
-            ts,body=w.latest(host)
+            ts,body=w.evaluated(host)
             name=h['name']
             if not ts:
                 evidence.append(name+' · 等待上报')

@@ -25,21 +25,22 @@ private fun List<NodeDraft>.asNetwork(enabled:Boolean)=SettingsInput.network(
     enabled, map { it.name to it.host }, filter { it.https }.mapTo(mutableSetOf()) { it.name.trim() })
 
 @OptIn(ExperimentalMaterial3Api::class)
-@Composable internal fun NetworkSettings(config: JsonObject,busy: Boolean,save: (JsonObject,()->Unit)->Unit,onClose: ()->Unit,serverError: String) {
+@Composable internal fun NetworkSettings(config: JsonObject,busy: Boolean,save: (JsonObject,()->Unit)->Unit,onClose: ()->Unit,serverError: String,initialNode:String="") {
     var nodes by remember {mutableStateOf(config.obj("network").rows("nodes").map {
         NodeDraft(name=it.text("name"),host=it.text("host"),https=it.text("method")=="https")
     })}
     var enabled by remember {mutableStateOf(config.obj("network").text("enabled")=="true")}
     var query by remember {mutableStateOf("")}
     var alphabetical by remember {mutableStateOf(false)}
-    var editing by remember {mutableStateOf<NodeDraft?>(null)}
+    val direct=remember {nodes.singleOrNull {initialNode.isNotBlank() && it.name==initialNode}}
+    var editing by remember {mutableStateOf(direct)}
     var error by remember {mutableStateOf("")}
     val visible=nodes.filter {it.name.contains(query.trim(),true) || it.host.contains(query.trim(),true)}.let {if(alphabetical) it.sortedBy {node->node.name.lowercase()} else it}
     DeskModalSheet(onDismissRequest={if(!busy) onClose()},dragDismissEnabled=!busy,sheetState=rememberModalBottomSheetState(skipPartiallyExpanded=true)) {
         Column(Modifier.fillMaxWidth().imePadding().padding(horizontal=24.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
             Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                Text(if(editing!=null) "编辑节点" else "网络连通性",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
-                IconButton(onClose,enabled=!busy) {Icon(Icons.Default.Close,"关闭设置")}
+                Text(if(editing!=null) "编辑节点" else "网络监控目标",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge)
+                IconButton(onClose,enabled=!busy) {DeskSymbol(Icons.Default.Close,R.drawable.harbor_close,"关闭设置")}
             }
             if(editing==null) {
                 NetworkToggle(enabled,{enabled=it})
@@ -70,8 +71,8 @@ private fun List<NodeDraft>.asNetwork(enabled:Boolean)=SettingsInput.network(
                                     Text(node.name,style=MaterialTheme.typography.titleSmall)
                                     Text(node.host + if(node.https) " · HTTPS" else "",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
-                                Icon(Icons.Default.Edit,null,modifier=Modifier.size(18.dp),tint=MaterialTheme.colorScheme.onSurfaceVariant)
-                                IconButton({nodes=nodes.filter {it.id!=node.id};error=""},enabled=!busy) {Icon(Icons.Default.Close,"删除节点 ${node.name}")}
+                                DeskSymbol(Icons.Default.Edit,R.drawable.harbor_edit,null,Modifier.size(18.dp))
+                                IconButton({nodes=nodes.filter {it.id!=node.id};error=""},enabled=!busy) {DeskSymbol(Icons.Default.Close,R.drawable.harbor_delete,"删除节点 ${node.name}")}
                             }
                         }
                     }
@@ -81,14 +82,16 @@ private fun List<NodeDraft>.asNetwork(enabled:Boolean)=SettingsInput.network(
                 if(serverError.isNotEmpty()) item {Text(serverError,color=MaterialTheme.colorScheme.error)}
             }
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp,Alignment.End)) {
-                TextButton({if(editing!=null) {editing=null;error=""} else onClose()},enabled=!busy) {Text(if(editing!=null) "取消编辑" else "取消")}
+                TextButton({if(editing!=null && direct==null) {editing=null;error=""} else onClose()},enabled=!busy) {Text(if(editing!=null) "取消编辑" else "取消")}
                 DeskButton({
                     val draft=editing
                     if(draft!=null) {
                         val candidate=if(nodes.any {it.id==draft.id}) nodes.map {if(it.id==draft.id) draft.copy(name=draft.name.trim(),host=draft.host.trim()) else it} else nodes+draft.copy(name=draft.name.trim(),host=draft.host.trim())
-                        runCatching {candidate.asNetwork(enabled)}.onSuccess {nodes=candidate;editing=null;error=""}.onFailure {error=it.message ?: "请检查节点"}
+                        runCatching {candidate.asNetwork(enabled)}.onSuccess {value->
+                            if(direct!=null) save(value,onClose) else {nodes=candidate;editing=null;error=""}
+                        }.onFailure {error=it.message ?: "请检查节点"}
                     } else runCatching {nodes.asNetwork(enabled)}.onSuccess {save(it,onClose)}.onFailure {error=it.message ?: "请检查节点"}
-                },enabled=!busy) {Text(if(busy) "保存中…" else if(editing!=null) "完成编辑" else "保存")}
+                },enabled=!busy) {Text(if(busy) "保存中…" else if(editing!=null&&direct==null) "完成编辑" else "保存")}
             }
             if(editing==null) Text("由运行 MyDesk 的电脑检测；搜索和排序不改变保存的节点。",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(8.dp))

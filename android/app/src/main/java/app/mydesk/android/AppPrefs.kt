@@ -15,18 +15,41 @@ import javax.crypto.SecretKey
 import java.util.UUID
 
 private val Context.deskPrefs by preferencesDataStore("mydesk")
-data class PhonePrefs(val server: String="",val device: String="",val theme: String="system",val deviceName: String="")
+enum class DeskStyle(val key: String, val title: String) {
+    PAPER("paper", "暖白 · Paper"), HARBOR("harbor", "灯港 · Harbor"), PRISM("prism", "棱光 · Prism")
+}
+
+data class PhonePrefs(val server: String="",val device: String="",val theme: String="system",val deviceName: String="",
+    val style: DeskStyle = DeskStyle.PAPER)
 class AppPrefs(val context: Context,private val store: DataStore<Preferences> = context.deskPrefs) {
     private val serverKey=stringPreferencesKey("server")
     private val deviceKey=stringPreferencesKey("device")
     private val themeKey=stringPreferencesKey("theme")
+    // Keep Paper's original key intact. The obsolete "skin" key is deliberately unrelated.
+    private val styleKey=stringPreferencesKey("desk_style")
+    private val harborModeKey=stringPreferencesKey("harbor_mode")
+    private val prismModeKey=stringPreferencesKey("prism_mode")
+    private fun modeKey(style:DeskStyle)=when(style) {
+        DeskStyle.PAPER -> themeKey
+        DeskStyle.HARBOR -> harborModeKey
+        DeskStyle.PRISM -> prismModeKey
+    }
     private val skinKey=stringPreferencesKey("skin")
     private val nameKey=stringPreferencesKey("device_name")
     private val defaultName=Build.MODEL.take(80).ifBlank {"Android 手机"}
-    val flow=store.data.map { PhonePrefs(it[serverKey] ?: "",it[deviceKey] ?: "",it[themeKey] ?: "system",it[nameKey] ?: defaultName) }
+    private fun Preferences.style() = DeskStyle.entries.firstOrNull { it.key == this[styleKey] } ?: DeskStyle.PAPER
+    val flow=store.data.map { values ->
+        val style = values.style()
+        val mode = values[modeKey(style)] ?: if(style==DeskStyle.PAPER) "system" else "dark"
+        PhonePrefs(values[serverKey] ?: "",values[deviceKey] ?: "",mode,values[nameKey] ?: defaultName,style)
+    }
     suspend fun initialize() { store.edit { it.remove(skinKey); if (it[deviceKey].isNullOrEmpty()) it[deviceKey]=UUID.randomUUID().toString();if(it[nameKey].isNullOrEmpty()) it[nameKey]=defaultName } }
     suspend fun server(value: String) { store.edit { it[serverKey]=InputRules.server(value) } }
-    suspend fun theme(value: String) { require(value in setOf("system","light","dark")); store.edit { it[themeKey]=value } }
+    suspend fun style(value: DeskStyle) { store.edit { it[styleKey] = value.key } }
+    suspend fun theme(value: String) {
+        require(value in setOf("system","light","dark"))
+        store.edit { it[modeKey(it.style())] = value }
+    }
     suspend fun deviceName(value: String) {val name=InputRules.deviceName(value);store.edit {it[nameKey]=name}}
 }
 

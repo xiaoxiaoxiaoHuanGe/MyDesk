@@ -114,7 +114,7 @@ class MailProxyStatusTests(unittest.IsolatedAsyncioTestCase):
             async with ClientSession() as session:
                 cfg={'network':{'enabled':False},'gmail_accounts':{'one':{'name':'邮箱','username':'test@gmail.com','password':'private-password','enabled':True}}}
                 runtime=Runtime(Desk(Path(directory)/'desk.db'),cfg,session,None)
-                def failed(spec):raise MailProxyError('无法连接邮件代理，请检查地址、端口与代理是否运行')
+                def failed(spec,preload=None):raise MailProxyError('无法连接邮件代理，请检查地址、端口与代理是否运行')
                 now=datetime.now(timezone.utc)
                 with patch('mydesk.runtime.poll_mail',failed):
                     await runtime.refresh(now)

@@ -4,15 +4,18 @@ import base64
 import binascii
 import ipaddress
 import json
+import logging
 import re
 import socket
 import unicodedata
 from contextvars import ContextVar
+from contextlib import asynccontextmanager
 from urllib.parse import urlsplit
 
 import aiohttp
 
 from .assistant_store import DEFAULTS
+from .image_errors import ImageIssue, image_http_error, request_id
 
 MODEL_METER = ContextVar('myagent_meter', default=None)
 OPENAI_ROUTER = ContextVar('myagent_openai_routes',default=None)
@@ -63,40 +66,111 @@ class PublicResolver(aiohttp.resolver.ThreadedResolver):
         return addresses
 
 
-async def api(config, path, *, body=None, form=None):
+@asynccontextmanager
+async def model_request(config, path, *, router, timeout, body=None, form=None, form_factory=None, stream=False):
+    """Retry connection establishment only, never a sent POST or a partly read response."""
+    image = path in ('images/generations','images/edits')
+    method = 'GET' if body is None and form is None and form_factory is None else 'POST'
+    headers = {'Authorization':'Bearer '+config['api_key']}
+    url = config['base_url'].rstrip('/')+'/'+path
+    proxy = router.select(config) if router else config['proxy']
+    for attempt in range(2):
+        connecting = sent = received = False
+        rid = ''
+        trace = aiohttp.TraceConfig()
+
+        async def starting(*_):
+            nonlocal connecting
+            connecting=True
+
+        async def connected(*_):
+            nonlocal connecting
+            connecting=False
+
+        async def sending(*_):
+            nonlocal sent
+            sent=True
+
+        trace.on_connection_create_start.append(starting)
+        trace.on_connection_create_end.append(connected)
+        trace.on_request_headers_sent.append(sending)
+        try:
+            connector = aiohttp.TCPConnector(resolver=PublicResolver())
+            async with aiohttp.ClientSession(connector=connector, cookie_jar=aiohttp.DummyCookieJar(),
+                                             timeout=timeout,trace_configs=[trace],
+                                             read_bufsize=262144 if stream else 65536) as session:
+                # FormData is single-use. An edit builds a new form from the same in-memory bytes.
+                data = form_factory() if form_factory is not None else form
+                async with session.request(method,url,headers=headers,json=body,data=data,
+                                           proxy=proxy or None, allow_redirects=False) as response:
+                    received=True
+                    if image:
+                        rid=request_id(response.headers)
+                        if not 200 <= response.status < 300:
+                            raise await image_http_error(response)
+                    yield response
+                    return
+        except (aiohttp.ClientError, OSError, asyncio.TimeoutError) as exc:
+            unsent = not (sent or received) and (connecting or isinstance(exc, (
+                aiohttp.ClientConnectorError, aiohttp.ClientHttpProxyError, aiohttp.ConnectionTimeoutError)))
+            if (unsent and attempt==0 and router and form is None
+                    and hasattr(router,'alternate') and not isinstance(exc,aiohttp.ClientSSLError)):
+                backup = await router.alternate(config,proxy)
+                if backup and backup != proxy:
+                    logging.warning('OpenAI %s: connect failed before send (%s), trying one alternate',
+                                    'image' if image else 'model',type(exc).__name__)
+                    proxy=backup
+                    continue
+            if image:
+                if unsent:
+                    note='连接失败，图片请求未发送。'
+                else:
+                    reason='等待图片超时' if isinstance(exc,TimeoutError) else '图片连接中断'
+                    note=reason+'，请求可能已送达。为避免重复计费，未自动重试。'
+                if attempt:note='已自动切换一次线路。'+note
+                evidence='图片接口 · '+('建立连接失败' if unsent else reason)
+                if rid:evidence+=' · 请求编号 '+rid
+                raise ImageIssue(note,evidence) from None
+            if stream:
+                if not unsent:
+                    raise ValueError('模型连接中断，未重复提交请求。') from None
+                note='已换线，但仍无法连接所选模型。' if attempt else '所选模型连接失败，请检查线路。'
+                raise ValueError(note+'未切换模型。') from None
+            raise ValueError('无法连接模型接口，请检查服务地址和服务器代理') from None
+
+
+async def api(config, path, *, body=None, form=None, form_factory=None):
     meter=MODEL_METER.get()
     if meter is not None and path != 'models':
         meter()
-    method = 'GET' if body is None and form is None else 'POST'
-    headers = {'Authorization':'Bearer '+config['api_key']}
-    url = config['base_url']+'/'+path
     is_image=path in ('images/generations','images/edits')
     timeout = aiohttp.ClientTimeout(total=300 if is_image else 40,connect=12)
     try:
-        connector = aiohttp.TCPConnector(resolver=PublicResolver())
-        async with aiohttp.ClientSession(connector=connector, cookie_jar=aiohttp.DummyCookieJar(),
-                                         timeout=timeout) as session:
-            routes=OPENAI_ROUTER.get()
-            egress=routes.select(config) if routes else config['proxy']
-            async with session.request(method,url,headers=headers,json=body,data=form,
-                                       proxy=egress or None, allow_redirects=False) as response:
-                if response.status in (401,403):
-                    raise ValueError('模型接口拒绝访问，请检查密钥和权限')
-                if response.status==429:
-                    raise ValueError('模型额度不足或请求过于频繁')
-                if not 200 <= response.status < 300:
-                    raise ValueError(f'模型接口返回 HTTP {response.status}，请检查服务地址和模型')
-                data = bytearray()
-                async for chunk in response.content.iter_chunked(16384):
-                    data.extend(chunk)
-                    if len(data)>(88 if is_image else 2)*1024*1024:
-                        raise ValueError('模型接口返回内容过大')
+        async with model_request(config,path,router=OPENAI_ROUTER.get(),timeout=timeout,
+                                 body=body,form=form,form_factory=form_factory) as response:
+            if response.status in (401,403):
+                raise ValueError('模型接口拒绝访问，请检查密钥和权限')
+            if response.status==429:
+                raise ValueError('模型额度不足或请求过于频繁')
+            if not 200 <= response.status < 300:
+                raise ValueError(f'模型接口返回 HTTP {response.status}，请检查服务地址和模型')
+            data = bytearray()
+            async for chunk in response.content.iter_chunked(16384):
+                data.extend(chunk)
+                if len(data)>(88 if is_image else 2)*1024*1024:
+                    if is_image:
+                        raise ImageIssue('图片响应过大，未自动重试，请先核对用量。','图片接口 · 响应超出接收上限')
+                    raise ValueError('模型接口返回内容过大')
         result = json.loads(data)
     except (aiohttp.ClientError, OSError, asyncio.TimeoutError):
         raise ValueError('无法连接模型接口，请检查服务地址和服务器代理') from None
     except (UnicodeError, json.JSONDecodeError, RecursionError):
+        if is_image:
+            raise ImageIssue('图片接口返回内容不完整，未自动重试，请先核对用量。','图片接口 · 响应格式异常') from None
         raise ValueError('模型接口未返回有效 JSON') from None
     if not isinstance(result,dict) or config['api_key'].encode() in data and len(config['api_key'])>8:
+        if is_image:
+            raise ImageIssue('图片响应异常，未自动重试，请先核对用量。','图片接口 · 响应校验失败')
         raise ValueError('模型接口返回数据异常')
     from .billing import METER
     if METER.get() and path in ('responses','chat/completions'):

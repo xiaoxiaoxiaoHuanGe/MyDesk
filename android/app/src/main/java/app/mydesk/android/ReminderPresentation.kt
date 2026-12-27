@@ -1,35 +1,18 @@
 package app.mydesk.android
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.clickable
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.draw.clip
-import androidx.compose.foundation.border
-import androidx.compose.foundation.shape.CircleShape
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.time.Instant
 
 @Composable internal fun DeskStateBadge(label: String,alert: Boolean=false) {
     val colors=MaterialTheme.colorScheme
-    val bg=if(alert) colors.errorContainer else Color(0xFFE9D8C4)
-    val fg=if(alert) colors.onErrorContainer else Color(0xFF704A32)
+    val bg=if(alert) colors.errorContainer else if(LocalDeskStyle.current!=DeskStyle.PAPER) colors.primaryContainer else paperStock().slip
+    val fg=if(alert) colors.onErrorContainer else if(LocalDeskStyle.current!=DeskStyle.PAPER) colors.onPrimaryContainer else paperStock().accent
     Surface(shape=MaterialTheme.shapes.small,color=bg) {
         Text(label,modifier=Modifier.padding(horizontal=9.dp,vertical=5.dp),style=MaterialTheme.typography.labelSmall,color=fg)
     }
@@ -64,38 +47,9 @@ internal fun reminderGroup(item:Reminder,zone:String,now:Instant)=if(item.status
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable internal fun ReminderCard(reminder: Reminder,zone: String,busy: Boolean,focused: Boolean=false,
-    detail: (()->Unit)?=null,edit:((Boolean)->Unit)?=null,now:Instant=Instant.now(),action: (String,Int)->Unit) {
-    val colors=MaterialTheme.colorScheme
-    val at=Instant.parse(reminder.remindAt)
-    val paused=reminder.status=="paused"
-    val tint=when {
-        paused->colors.onSurfaceVariant
-        at<=now->colors.error
-        at<=now.plusSeconds(1800)->if(colors.surface==deskColors(true).surface)Color(0xFFF1BC76) else Color(0xFFA25718)
-        else->colors.onSurface
-    }
-    val time=reminderTime(reminder.remindAt,zone).substringAfter(' ')
-    Surface(Modifier.fillMaxWidth(),shape=deskPanelShape(),color=deskPanelColor(),
-        border=if(focused) BorderStroke(1.dp,colors.primary) else deskPanelBorder(),shadowElevation=deskPanelElevation().dp) {
-        Row(Modifier.padding(start=14.dp,end=5.dp,top=8.dp,bottom=8.dp),verticalAlignment=Alignment.CenterVertically,
-            horizontalArrangement=Arrangement.spacedBy(9.dp)) {
-            Text(time,Modifier.clip(MaterialTheme.shapes.small).clickable(enabled=edit!=null&&!busy,onClickLabel="修改时间"){edit?.invoke(false)}
-                .heightIn(min=48.dp).wrapContentHeight().semantics {contentDescription="修改提醒时间"},
-                style=MaterialTheme.typography.titleMedium,color=tint,fontWeight=FontWeight.SemiBold,maxLines=1)
-            Column(Modifier.weight(1f).combinedClickable(enabled=detail!=null,onClick={detail?.invoke()},
-                onLongClick=if(edit!=null&&!busy) ({edit(true)}) else null,onLongClickLabel="编辑提醒")
-                .semantics {contentDescription="查看提醒详情"}.heightIn(min=48.dp),verticalArrangement=Arrangement.Center) {
-                Text(reminder.title,Modifier.semantics {heading()},style=MaterialTheme.typography.bodyLarge,
-                    fontWeight=FontWeight.Medium,maxLines=2,overflow=TextOverflow.Ellipsis)
-                val meta=listOfNotNull(reminder.repeat?.let {"↻ "+it.label()},
-                    if(reminder.nagMinutes>0)"每 ${reminder.nagMinutes} 分钟提醒至完成" else null)
-                if(meta.isNotEmpty())Text(meta.joinToString(" · "),style=MaterialTheme.typography.labelSmall,color=colors.onSurfaceVariant)
-            }
-            IconButton({action(if(paused)"resume" else "complete",10)},enabled=!busy,modifier=Modifier.size(48.dp)) {
-                if(paused) Icon(Icons.Default.Check,"恢复重复提醒")
-                else Box(Modifier.size(23.dp).border(1.6.dp,if(busy)colors.outlineVariant else colors.tertiary,CircleShape)
-                    .semantics {contentDescription="完成提醒"})
-            }
-        }
-    }
+    detail: (()->Unit)?=null,edit:((Boolean)->Unit)?=null,now:Instant=Instant.now(),
+    first:Boolean=true,last:Boolean=true,next:Boolean=false,dayHeading:String="",action: (String,Int)->Unit) {
+    if(isPrism()) PrismEvent(reminder,zone,busy,focused,detail,edit,now,first,last,next,dayHeading,action)
+    else if(isHarbor()) HarborEvent(reminder,zone,busy,focused,detail,edit,now,first,last,next,action)
+    else PaperEvent(reminder,zone,busy,focused,detail,edit,now,first,last,next,dayHeading,action)
 }

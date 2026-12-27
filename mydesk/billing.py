@@ -62,3 +62,39 @@ class Ledger:
 
     def summary(self):
         return dict(today=self.total(),month=self.total(since=self.w.day()[:8]+'01'))
+
+    def dashboard(self, engine):
+        """Calendar days in the owner's time zone. Counters and billable usage can differ."""
+        from datetime import timedelta
+        today = self.w.local().replace(hour=0,minute=0,second=0,microsecond=0)
+        board = dict(limit=self.w.daily_limit(),used=self.w.usage(),regular_limit=self.w.cfg['budget'])
+        for span in (7,30):
+            start=today-timedelta(days=span-1)
+            dates=[(start+timedelta(days=i)).date().isoformat() for i in range(span)]
+            trend={key:dict(day=key,calls=0,usd=0.0,unknown=0) for key in dates}
+            by_model={}
+            sql="""SELECT day,model,count(*),coalesce(sum(usd),0),count(*)-count(usd),
+                   coalesce(sum(input),0),coalesce(sum(cached),0),coalesce(sum(output),0)
+                   FROM token_usage WHERE day BETWEEN ? AND ? GROUP BY day,model"""
+            for day,model,n,cost,unknown,inp,cached,out in self.db.execute(sql,(dates[0],dates[-1])):
+                if day not in trend:continue
+                record=by_model.setdefault(model,dict(model=model,calls=0,usd=0.0,unknown=0,input=0,cached=0,output=0))
+                for row in (record,trend[day]):
+                    row['calls']+=n
+                    row['usd']+=cost
+                    row['unknown']+=unknown
+                record['input']+=inp
+                record['cached']+=cached
+                record['output']+=out
+            with engine.store.connect() as db:
+                measurements=db.execute("""SELECT json_extract(view,'$.model') AS chosen,count(*),
+                      round(avg(json_extract(view,'$.elapsed_ms'))/1000.0,1),
+                      round(100.0*avg(json_extract(view,'$.outcome') IN ('verified','completed','answered')),1)
+                      FROM dsh_tasks WHERE owner=? AND created>=? AND state NOT IN ('running','queued','approval')
+                      AND json_valid(view) GROUP BY chosen""",(engine.user,int(start.timestamp())))
+                for model,n,seconds,rate in measurements:
+                    if model in by_model:
+                        by_model[model].update(rounds=n,seconds=seconds if seconds is not None else '—',
+                                               rate=rate if rate is not None else '—')
+            board[str(span)]=dict(trend=list(trend.values()),models=sorted(by_model.values(),key=lambda row:-row['calls']))
+        return board
