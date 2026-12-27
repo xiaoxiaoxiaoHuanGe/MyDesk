@@ -19,8 +19,11 @@ val verifyReleaseSigning = tasks.register("verifyReleaseSigning") {
 tasks.matching {it.name == "preReleaseBuild"}.configureEach {dependsOn(verifyReleaseSigning)}
 
 tasks.withType<Test>().configureEach {
-    doFirst { rootProject.file("../.local/build-home").mkdirs() }
-    systemProperty("user.home", rootProject.file("../.local/build-home").absolutePath)
+    val testHome = gradle.gradleUserHomeDir.resolve("mydesk-tests")
+    val tempDir = testHome.resolve("tmp")
+    doFirst { tempDir.mkdirs() }
+    systemProperty("user.home", testHome.absolutePath)
+    systemProperty("java.io.tmpdir", tempDir.absolutePath)
     systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
 }
 android {

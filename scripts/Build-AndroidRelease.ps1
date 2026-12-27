@@ -39,7 +39,7 @@ try {
     if (!(Test-Path -LiteralPath $gradle)) { $gradle = Join-Path $androidRoot 'gradlew.bat' }
     Push-Location $androidRoot
     try {
-        & $gradle -g (Join-Path $projectRoot '.local/gradle') '-Pkotlin.compiler.execution.strategy=in-process' :app:assembleRelease --no-daemon --console=plain
+        & $gradle '-Pkotlin.compiler.execution.strategy=in-process' :app:assembleRelease --no-daemon --console=plain
         if ($LASTEXITCODE -ne 0) { throw 'RELEASE_BUILD_FAILED' }
     } finally { Pop-Location }
     $apkPath = Join-Path $androidRoot 'app/build/outputs/apk/release/app-release.apk'

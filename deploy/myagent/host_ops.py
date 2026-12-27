@@ -425,9 +425,7 @@ def execute(p,aid):
     if p['action']=='host_script':return host_script.execute(p,aid)
     if p['action']=='live_change':return live_ops.execute(p)
     if p['action']=='motd':return repair_host.execute(run,p['bound'])
-    if p['action']=='dns':
-        r=Provider().apply(p)
-        return f"DNSPod 已受理，记录 ID {r['id']}。"+r['detail']+'。'
+    if p['action']=='dns':return Provider().apply(p)
     if p['action'] in ('deploy','rollback','maintain','patch'):return deploy(p,aid)
     name=p['target']
     if p['action']=='recover_unit':
@@ -455,6 +453,48 @@ def execute(p,aid):
 class Broker:
     def __init__(self,path,key):
         self.path,self.key=path,key
+
+    def legacy_dns_targets(self,targets):
+        matched={}
+        path=(self.path/'plans.sqlite3').resolve().as_uri()+'?mode=ro'
+        try:
+            with closing(sqlite3.connect(path,uri=True,timeout=1)) as db:
+                for event,target in targets.items():
+                    approval=target.get('approval','')
+                    if not isinstance(approval,str) or not re.fullmatch('[0-9a-f]{32}',approval):continue
+                    row=db.execute("SELECT body,result FROM plans WHERE id=? AND status='pending_dns'",(approval,)).fetchone()
+                    if not row:continue
+                    try:plan=json.loads(row[0])
+                    except (TypeError,ValueError):continue
+                    if not isinstance(plan,dict) or plan.get('action')!='dns' or plan.get('op') not in ('create','modify'):continue
+                    description,zone=plan.get('description'),plan.get('zone')
+                    if not all(isinstance(value,str) for value in (description,zone,row[1])):continue
+                    detail=(description+'\n'+row[1])[:2500]
+                    if hashlib.sha256(detail.encode()).hexdigest()!=target.get('detail_hash'):continue
+                    # Only these legacy receipts prove that DNSPod returned the record after the write.
+                    receipt=re.fullmatch(r'DNSPod 已受理，记录 ID ([1-9][0-9]{0,18})。'
+                                         r'(?:权威已更新，递归缓存待刷新|权威解析未全部匹配或暂不可验证)。',row[1])
+                    if receipt:matched[event]=(zone,int(receipt[1]))
+        except sqlite3.Error:pass
+        return matched
+
+    def dns_notice_states(self,targets):
+        check(isinstance(targets,dict) and 0<len(targets)<=10,'待核对的 DNS 通知数量无效')
+        refs,legacy={},{}
+        for event,target in targets.items():
+            if not isinstance(target,dict):continue
+            zone,rid=target.get('zone'),target.get('id')
+            if isinstance(zone,str) and type(rid)==int and rid>0:
+                refs[event]=(zone,rid)
+            elif 'approval' in target:
+                legacy[event]=target
+        if legacy:refs.update(self.legacy_dns_targets(legacy))
+        records={}
+        for zone,rid in refs.values():records.setdefault(zone,set()).add(rid)
+        missing=Provider().missing_records({zone:list(ids) for zone,ids in records.items()}) if records else {}
+        return {event:'missing' if rid in missing[zone] else 'present'
+                for event,(zone,rid) in refs.items() if zone in missing}
+
     def handle(self,data):
         task=data['request_id']
         check(IDENT.fullmatch(task),'请求编号无效')
@@ -468,7 +508,9 @@ class Broker:
         check(slot is None or type(slot)==int and 0<=slot<6,'审批序号无效')
         dbtask=task if slot is None else task+'#'+str(slot)
         if data['op']=='dns_read':
-            return Provider().read(data['query'])
+            query=data['query']
+            if query['what']=='notice_states':return self.dns_notice_states(query['targets'])
+            return Provider().read(query)
         with closing(sqlite3.connect(self.path/'plans.sqlite3',timeout=4)) as db, db:
             db.execute('CREATE TABLE IF NOT EXISTS plans(id TEXT PRIMARY KEY,task TEXT UNIQUE,expires INTEGER,body TEXT,status TEXT,result TEXT)')
             if data['op']=='prepare':
@@ -490,7 +532,11 @@ class Broker:
             db.execute('BEGIN IMMEDIATE')
             row=db.execute('SELECT body,status,result,expires FROM plans WHERE task=? AND id=?',(dbtask,aid)).fetchone()
             check(row and row[3]>time.time(),'审批过期')
-            if row[1]!='pending':return dict(message=row[2] or '正在处理或结果待核实，未重复派发。',ok=row[1]=='done')
+            if row[1]!='pending':
+                result=dict(message=row[2] or '正在处理或结果待核实，未重复派发。',ok=row[1]=='done')
+                dns=json.loads(row[0]).get('dns_result')
+                if dns:result.update(ok=True,pending=row[1]=='pending_dns',dns=dns)
+                return result
             bound=json.loads(row[0])
             if bound.get('sensitive') and not bound.get('reviewed'):
                 second=uuid4().hex
@@ -499,6 +545,7 @@ class Broker:
                 return dict(approval_id=second,description=bound['description'])
             db.execute("UPDATE plans SET status='running' WHERE id=?",(aid,))
             db.commit()
+            dns=None
             try:
                 if bound.get('action')=='la_unit':
                     ticket=unit_ticket('restart',bound,aid)
@@ -512,13 +559,22 @@ class Broker:
                     db.execute("UPDATE plans SET status='dispatched',result='已签发，需核对节点回执' WHERE id=?",(aid,))
                     return dict(ticket=ticket)
                 message=execute(bound,aid)
-                status='pending_dns' if bound.get('action')=='dns' and '权威与本机递归解析均符合预期' not in message else 'done'
+                status='done'
+                if bound.get('action')=='dns':
+                    receipt=message
+                    message=f"DNSPod 已受理，记录 ID {receipt['id']}。"+receipt['detail']+'。'
+                    status='done' if receipt['verified'] else 'pending_dns'
+                    dns={k:receipt[k] for k in ('zone','id','confirmed')}
                 if bound.get('action')=='host_script' and not message.startswith('退出码 0\n'):status='failed'
             except Exception as e:
                 status='failed'
                 message=str(e) if type(e)==ValueError else '执行未完成，请核对构建、端口和原服务状态，未自动重试。'
-            db.execute('UPDATE plans SET status=?,result=? WHERE id=?',(status,message,aid))
-            return dict(ok=status in ('done','pending_dns'),pending=status=='pending_dns',message=message)
+            if dns:bound['dns_result']=dns
+            db.execute('UPDATE plans SET status=?,result=?,body=? WHERE id=?',
+                       (status,message,json.dumps(bound) if dns else row[0],aid))
+            result=dict(ok=status in ('done','pending_dns'),pending=status=='pending_dns',message=message)
+            if dns:result['dns']=dns
+            return result
 
 class Handler(socketserver.StreamRequestHandler):
     def handle(self):

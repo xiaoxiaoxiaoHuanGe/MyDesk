@@ -165,6 +165,7 @@ class Service:
         begin,end=w.cfg['quiet_start'],w.cfg['quiet_end']
         quiet=(begin<=now<end) if begin<=end else (now>=begin or now<end)
         queue=[]
+        dns_targets={}
         for r in w.db.execute("SELECT * FROM events WHERE notify=1 ORDER BY t LIMIT 50"):
             if not permit(w,r['subject'],r['status'],r['approval']):
                 w.db.execute('UPDATE events SET notify=0 WHERE id=?',(r['id'],))
@@ -173,10 +174,37 @@ class Service:
             msgid=hashlib.sha256((r['id']+r['status']+str(r['t'])).encode()).hexdigest()
             queue.append(dict(id=msgid,title=r['title']+' · '+r['status'],detail=r['detail'],
                               event=r['id'],ts=r['t'],status=r['status']))
+            if r['status']=='等待传播' and r['subject'].startswith('ops:'):
+                receipt=json.loads(r['action']).get('dns',{})
+                if receipt.get('op') in ('create','modify'):
+                    dns_targets[r['id']]=(dict(zone=receipt['zone'],id=receipt['id']) if receipt.get('confirmed') is True else None)
+                elif not receipt.get('op') and r['detail'].startswith(('DNSPod · 新增\n','DNSPod · 修改\n')):
+                    dns_targets[r['id']]=dict(approval=r['subject'][4:],detail_hash=hashlib.sha256(r['detail'].encode()).hexdigest())
             if len(queue)==10:break
+        messages=queue
+        if dns_targets:
+            from .operations import dns_notice_states
+            states=await dns_notice_states({event:target for event,target in dns_targets.items() if target})
+            for row in queue:
+                if row['event'] in dns_targets and states.get(row['event'])=='missing':
+                    w.db.execute('UPDATE events SET notify=0 WHERE id=? AND t=? AND status=?',
+                                 (row['event'],row['ts'],row['status']))
+            # A local change may have superseded a notice while the DNSPod read was in flight.
+            queue=[row for row in queue if w.db.execute('SELECT 1 FROM events WHERE id=? AND t=? AND status=? AND notify=1',
+                                                        (row['event'],row['ts'],row['status'])).fetchone()]
+            messages=[]
+            for row in queue:
+                if row['event'] in dns_targets and states.get(row['event'])!='present':
+                    # Retain the original event version and message ID for acknowledgement and retry.
+                    original,_,receipt=row['detail'].rpartition('\n')
+                    receipt_summary=receipt.partition('。')[0]
+                    if receipt_summary.startswith('DNSPod 已受理，记录 ID '):original+='\n'+receipt_summary+'。'
+                    row=dict(row,status='需核实',title=row['title'].removesuffix(' · 等待传播')+' · 需核实',
+                             detail='当前 DNSPod 记录状态未能核实。以下为原操作记录。\n'+original)
+                messages.append(row)
         attention=w.workbench()
         verified={x['id']+'.'+x['run_id']+'.'+str(x['attempt'])+'.':x['detail'] for x in w.get('tasks',[]) if x.get('reason')=='log_evidence' and x.get('status')=='success'}
-        ack=await self.desk.call('sync',messages=queue,attention=attention,verified=verified)
+        ack=await self.desk.call('sync',messages=messages,attention=attention,verified=verified)
         if isinstance(ack,dict) and 'nags' in ack:w.put('nag_list',ack['nags'])
         for row in queue:
             w.db.execute('UPDATE events SET notify=0 WHERE id=? AND t=? AND status=?',

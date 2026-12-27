@@ -4,6 +4,7 @@ import json
 import os
 import re
 import sys
+import time
 from pathlib import Path
 
 DEPS=Path('/opt/myagent-ops/dns-deps')
@@ -183,13 +184,24 @@ class Provider:
         if self._api is None:self._api=Tencent()
         return self._api(name,**params)
 
-    def pages(self,action,key,count,**args):
+    def pages(self,action,key,count,*,deadline=None,**args):
         out=[]
         seen=set()
+        previous_total=None
         while len(out)<50000:
+            if deadline is not None:need(time.monotonic()<deadline,'读取解析记录超时')
             v=self.api(action,Offset=len(out),Limit=100,**args)
-            rows=v.get(key) or []
-            total=int(v[count[0]][count[1]])
+            rows=v.get(key)
+            if rows is None:rows=[]
+            total=v[count[0]][count[1]]
+            if deadline is not None:
+                need(isinstance(rows,list) and type(total)==int and len(out)+len(rows)<=total
+                     and (previous_total is None or total==previous_total),
+                     '分页期间记录数已变化，请重新查询')
+                previous_total=total
+            else:
+                rows=rows or []
+                total=int(total)
             need(rows or len(out)>=total,'分页数据不完整，已停止')
             for row in rows:
                 uid=row.get('RecordId',row.get('DomainId'))
@@ -207,9 +219,10 @@ class Provider:
         need(zone in self.allowed,'域名未列入服务器授权清单')
         return self.api('DescribeDomain',Domain=zone)['DomainInfo']
 
-    def rows(self,zone):
+    def rows(self,zone,*,deadline=None):
         need(zone in self.allowed,'域名未列入服务器授权清单')
-        return [cleanrow(x) for x in self.pages('DescribeRecordList','RecordList',('RecordCountInfo','TotalCount'),Domain=zone,ErrorOnEmpty='no')]
+        return [cleanrow(x) for x in self.pages('DescribeRecordList','RecordList',('RecordCountInfo','TotalCount'),
+                                               deadline=deadline,Domain=zone,ErrorOnEmpty='no')]
 
     def verified_ns(self,zone):
         assigned={n.lower().rstrip('.') for n in self.info(zone)['DnspodNsList']}
@@ -296,6 +309,21 @@ class Provider:
                 result.update(check_live(fqdn(row,zone),row['Type'],expected(row),p['ns'],not nxt))
         except Exception:pass
         return result
+
+    def missing_records(self,records):
+        need(isinstance(records,dict) and 0<len(records)<=10,'待核对的域名数量无效')
+        deadline=time.monotonic()+8
+        missing={}
+        for zone,ids in records.items():
+            need(isinstance(ids,list) and 0<len(ids)<=10 and all(type(rid)==int and rid>0 for rid in ids),
+                 '待核对的记录 ID 无效')
+            try:
+                present={row['RecordId'] for row in self.rows(canonical(zone),deadline=deadline)}
+                need(all(type(rid)==int and rid>0 for rid in present),'记录 ID 无效')
+            except (ValueError,KeyError,TypeError):
+                continue
+            missing[zone]=[rid for rid in ids if rid not in present]
+        return missing
 
     def read(self,data):
         what=data['what']

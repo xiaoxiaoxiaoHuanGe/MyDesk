@@ -1,5 +1,6 @@
-"""Direct user requests only. Agent tools, attachments and proactive analysis cannot invoke this bridge."""
+"""Host operations bridge. Writing to a host requires a direct, approved user request."""
 import asyncio
+from contextlib import nullcontext
 import json
 from pathlib import Path
 import re
@@ -40,6 +41,14 @@ async def rpc(fields,timeout):
             finally:writer.close()
     except (TimeoutError,OSError,json.JSONDecodeError):
         raise ValueError('运维连接中断，请先核对目标现状，未重复发送。') from None
+
+async def dns_notice_states(targets):
+    if not targets:return {}
+    try:
+        result=await rpc(dict(op='dns_read',request_id=uuid4().hex,query=dict(what='notice_states',targets=targets)),15)
+    except (OSError,ValueError,TypeError):
+        return {}
+    return result if isinstance(result,dict) else {}
 
 async def perform(engine,job,params,*,incident=None,prefix=''):
     from .assistant import _reply
@@ -111,6 +120,17 @@ async def perform(engine,job,params,*,incident=None,prefix=''):
         status='命令退出正常，待业务复核' if result['ok'] else '需核实'
         watch.event(subject,title,desc,status)
         return _reply(result['message'],changed=result['ok'],evidence=desc,engine='MyAgent',executed=True)
-    watch.event(subject,title,desc+'\n'+result['message'],
-                '等待传播' if result.get('pending') else '已验证' if result['ok'] else '需核实',notify=True)
+    status='等待传播' if result.get('pending') else '已验证' if result['ok'] else '需核实'
+    receipt=result.get('dns') if dns and result['ok'] else None
+    supersedes=receipt and receipt['confirmed']
+    with watch.db if supersedes else nullcontext():
+        if supersedes:
+            # The DNSPod readback confirms replacement even if recursive caches still lag.
+            watch.db.execute('BEGIN')
+            watch.db.execute("""UPDATE events SET notify=0
+                WHERE subject LIKE 'ops:%' AND notify=1 AND status='等待传播'
+                AND json_extract(action,'$.dns.zone')=? AND json_extract(action,'$.dns.id')=?""",
+                (receipt['zone'],receipt['id']))
+        watch.event(subject,title,desc+'\n'+result['message'],status,notify=True,
+                    action={'dns':dict(receipt,op=params['change']['action'])} if receipt else None)
     return _reply(result['message'],changed=result['ok'],evidence=desc,engine='MyAgent')

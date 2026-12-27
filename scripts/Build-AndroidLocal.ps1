@@ -7,7 +7,6 @@ if (!(Test-Path -LiteralPath (Join-Path $SdkPath 'platforms/android-36/android.j
 if ($JavaPath) { $env:JAVA_HOME = $JavaPath }
 New-Item -ItemType Directory -Path $privateRoot -Force | Out-Null
 $env:ANDROID_USER_HOME = $privateRoot
-New-Item -ItemType Directory -Path (Join-Path $projectRoot '.local/build-home') -Force | Out-Null
 Set-Content -LiteralPath (Join-Path $androidRoot 'local.properties') -Value ('sdk.dir=' + $SdkPath.Replace('\','/').Replace(':','\:')) -Encoding utf8
 $keyPath = Join-Path $privateRoot 'debug.keystore'
 if (!(Test-Path -LiteralPath $keyPath)) {
@@ -26,7 +25,7 @@ if (!(Test-Path -LiteralPath $gradle)) { $gradle = Join-Path $androidRoot 'gradl
 [string[]]$daemonOptions = if ($NoDaemon) { @('--no-daemon') } else { @() }
 Push-Location $androidRoot
 try {
-    & $gradle -g (Join-Path $projectRoot '.local/gradle') '-Pkotlin.compiler.execution.strategy=in-process' @tasks @daemonOptions --console=plain
+    & $gradle '-Pkotlin.compiler.execution.strategy=in-process' @tasks @daemonOptions --console=plain
     if ($LASTEXITCODE -ne 0) { throw 'Android 构建或测试失败。' }
 } finally { Pop-Location }
 $outputDirectory = Join-Path $projectRoot 'dist'
