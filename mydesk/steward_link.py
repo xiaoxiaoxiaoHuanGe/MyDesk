@@ -74,6 +74,11 @@ class DeskTools:
     async def __call__(self,data):
         op=data['op']
         rt=self.rt
+        if op=='condition_tasks':
+            return await asyncio.to_thread(rt.desk.conditions.list,data.get('id'))
+        if op in ('condition_preview','condition_apply'):
+            return await asyncio.to_thread(rt.desk.conditions.manage,data['params'],now_utc(),
+                                           rt.config.get('timezone','Asia/Shanghai'),op=='condition_preview',data.get('expected'))
         if op=='archive_decisions':
             changed=await asyncio.to_thread(rt.inbox.settle,data['keys'],now_utc())
             active=getattr(rt,'agent_attention',[])

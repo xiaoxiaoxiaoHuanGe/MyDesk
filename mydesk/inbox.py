@@ -90,6 +90,8 @@ class Inbox:
             db.execute('INSERT INTO inbox_messages(id,source_id,source_name,title,body,msg_type,received_at,idempotency_key) VALUES (?,?,?,?,?,?,?,?)',
                 (message,identifier,row['name'],title,body,'text',stamp(now),key))
             db.execute('INSERT INTO inbox_dispatch VALUES (?,?,NULL)',(message,stamp(now)))
+            self.desk.conditions.capture(db, 'sms' if row['kind']=='cpe' else 'inbox',
+                                         identifier+':'+(key or message), [row['name'],identifier], body, now)
             db.execute('UPDATE notification_sources SET last_received_at=? WHERE id=?',(stamp(now),identifier))
             self._prune(db,now)
         return True

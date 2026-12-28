@@ -128,7 +128,7 @@ class OnePanel:
         except (json.JSONDecodeError,UnicodeError,TypeError) as exc:raise ValueError('1Panel 未返回有效监控数据，请检查地址') from exc
 
 
-def parse_mail(raw, metadata, uid):
+def parse_mail(raw, metadata, uid, *, for_condition=False):
     message = BytesParser(policy=policy.default).parsebytes(raw)
     name, address = parseaddr(str(message.get('From', '')))
     try:
@@ -139,6 +139,7 @@ def parse_mail(raw, metadata, uid):
         received = None
     flags = re.search(rb'FLAGS\s*\(([^)]*)\)', metadata)
     return {'id': str(uid), 'sender': name or address or '未知发件人', 'subject': str(message.get('Subject', '无主题')),
+            **({'sender_address':address} if for_condition else {}),
             'received_at': received, 'unread': not flags or b'\\Seen' not in flags[1]}
 
 
@@ -236,7 +237,10 @@ def poll_mail(config, preload=None):
         status, result = client.uid('search', None, 'ALL')
         if status != 'OK':
             raise ValueError('无法获取邮件列表')
-        uids = result[0].split()[-config.get('limit', 5):]
+        all_uids = result[0].split()
+        uids = all_uids[-config.get('limit', 5):]
+        watching = 'condition_cursor' in config
+        headers = []
         status, unread = client.uid('search', None, 'UNSEEN')
         if status != 'OK':
             raise ValueError('无法获取未读数量')
@@ -248,11 +252,34 @@ def poll_mail(config, preload=None):
                 raise ValueError('无法获取邮件标题')
             for part in data:
                 if isinstance(part, tuple):
-                    items.append({**parse_mail(part[1], part[0], uid.decode()),'uidvalidity':validity})
+                    header = dict(parse_mail(part[1],part[0],uid.decode(),for_condition=watching),uidvalidity=validity)
+                    if watching:
+                        headers.append(header.copy())
+                        header.pop('sender_address',None)
+                    items.append(header)
                     size = re.search(rb'RFC822\.SIZE (\d+)',part[0],re.I)
                     if size and int(size[1]) <= 262144:
                         candidates.append(uid.decode())
                     break
+        if watching:
+            # Only fetch headers missing from the normal preview window. Never warm extra bodies.
+            cursor = config['condition_cursor']
+            last = str(cursor.get('id','')).split(':')[-1]
+            floor = int(last) if validity and cursor.get('uidvalidity')==validity and last.isdigit() else 0
+            extra = [uid for uid in all_uids[-100:-len(uids)] if uid.isdigit() and int(uid)>floor]
+            for index in range(0,len(extra),25):
+                batch = extra[index:index+25]
+                status, parts = client.uid('fetch',b','.join(batch),
+                    '(UID FLAGS INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)]<0.4096>)')
+                if status!='OK':
+                    raise ValueError('无法获取条件任务邮件标题')
+                for part in parts:
+                    if not isinstance(part,tuple):
+                        continue
+                    match = re.search(rb'\bUID (\d+)',part[0])
+                    if match and match[1] in batch:
+                        headers.append(dict(parse_mail(part[1],part[0],match[1].decode(),for_condition=True),
+                                            uidvalidity=validity))
         if preload and validity:
             cache,scope,now = preload
             for identifier in candidates:
@@ -263,7 +290,7 @@ def poll_mail(config, preload=None):
                 except Exception:
                     # Optional prefetch must not turn a good header sync into an outage.
                     break
-        return {'items': items, 'unread': len(unread[0].split())}
+        return {'items': items, 'unread': len(unread[0].split()), **({'condition_headers':headers} if watching else {})}
 
 
 async def ping_node(name, host):

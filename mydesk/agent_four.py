@@ -206,6 +206,9 @@ async def commit(engine,job,turn,tools):
         what={'stopped':'应停止，意外启动告警，关闭自动重启授权。','running':'应运行，持续异常告警。',
               'default':'撤销自定义规则，恢复默认监控。'}[p['expected']]
         question=NAMES.get(p['host'],p['host'])+' · '+p['name']+' · '+what+'仅改监控，不启停服务。'
+    elif name=='condition_task':
+        if not can_write(w):raise ValueError('当前暂停或仅观察，未修改条件任务。')
+        question=p['summary']
     elif name=='automation_rule':
         if not can_write(w) or SENSITIVE.search(p['target']):raise ValueError('当前暂停或条件中含敏感内容。')
         question='新增自动化 · '+p['title']+'\n条件触发时提醒一次，恢复后重新布防。'
@@ -219,7 +222,7 @@ async def commit(engine,job,turn,tools):
     else:raise ValueError('未知申请')
     from .autopilot import picture,routine,log_auto
     text=turn['text']
-    automatic=name!='assistant_limits' and routine(w,name,p,text)
+    automatic=name not in ('condition_task','assistant_limits') and routine(w,name,p,text)
     if name=='image_request':
         opt=packet[1]
         attachment=job.data.get('attachment') or {}
@@ -235,6 +238,12 @@ async def commit(engine,job,turn,tools):
     elif not await approve(engine,job,question):return _reply('未批准或已过期，没有执行。',outcome='rejected')
     job.in_effect=True
     job.update('正在执行并核实','')
+    if name=='condition_task':
+        from .conditions import request
+        if not can_write(w):raise ValueError('当前暂停或仅观察，未修改条件任务。')
+        result=await request(engine.operator.runtime,'condition_apply',params=p['params'],expected=question)
+        tools.trace.append(result['summary'])
+        return _reply('已保存 · '+result['summary'],changed=True,outcome='verified')
     if name=='image_request':
         job.update('正在生成图片','')
         w.consume()

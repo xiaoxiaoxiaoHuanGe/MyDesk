@@ -13,7 +13,7 @@ GROUPS={
     'host':('北京与洛杉矶 · 主机、服务、日志和审批恢复','hosts events service_snapshot analyze_snapshot experience diagnose_incidents repair_proposal live_probe live_change la_inspect la_restart approval container_action'),
     'projects':('项目与任意生产脚本审批','host_script deployment managed_projects read_project patch_project project_change project'),
     'workflow':('自动任务、签到与误报核验','tasks workflow_evidence learn_result project events'),
-    'personal':('日程、持续提醒至完成、微信步数进度','reminders change_reminder follow_reminder steps'),
+    'personal':('日程、条件任务、持续提醒至完成、微信步数进度','reminders change_reminder follow_reminder steps condition_tasks condition_task'),
     'settings':('长期记忆、服务预期状态、通知偏好、环境、条件自动化','remember_preference alert_policy assistant_limits provider_setup automation_rule preferences service_expectation complete_silently'),
     'images':('GPT Image 2.6 生成与编辑','image_request'),
     'messages':('邮件与手机通知','mail inbox'),
@@ -183,6 +183,16 @@ class TaskTools:
             model=choice('flare','sunburst'),n={'type':'integer','minimum':1,'maximum':4}))
         if not attachment:
             target=dict(host=choice(*watch.tokens),kind=choice('docker','systemd'),name={'type':'string','maxLength':120})
+            from .conditions import OPTIONS, PERIODS
+            self.schemas.extend([
+                tool('condition_tasks','查询最近条件任务、执行记录、时区与时间偏好。修改前先查 id 和 revision。可按 id 查询。',
+                     id={'type':'string'}),
+                tool('condition_task','准备条件任务。create 需 event、title 和来源或关键词。inbox 匹配所有外部通知含短信，sms 仅 CPE 短信，mail 匹配新邮件发件人及标题。source 精确匹配来源名称或邮箱账户、发件人。keyword 包含，exclude 排除。默认仅下一次立即提醒。delay 用 minutes，today/新事件次日 tomorrow 用 clock，均为 HH:MM 或已保存的 morning/afternoon/evening。today 可设 immediate_after 表示此时起立刻执行，过目标时刻也立即执行。preference 用 period 和 clock 保存新任务时间偏好。修改用 id、revision 和变更字段，清空筛选或晚间分界传空字符串。',
+                     ('operation',),operation=choice('create','edit','pause','resume','cancel','preference'),
+                     id={'type':'string'},revision={'type':'integer','minimum':1},
+                     period=choice(*PERIODS),minutes={'type':'integer','minimum':1,'maximum':525600},
+                     **{k:choice(*v) for k,v in OPTIONS.items()},
+                     **{k:{'type':'string'} for k in ('source','keyword','exclude','title','clock','immediate_after')})])
             self.schemas.extend([
                 tool('service_expectation','为一个已监控的服务或容器保存长期预期状态。stopped 只在意外启动时告警并关闭自动重启，running 在确认异常时告警，default 撤销。仅改监控，不启停。先核对主机、类型和完整名称。',
                      ('host','kind','name','expected'),expected=choice('stopped','running','default'),**target),
@@ -229,6 +239,8 @@ class TaskTools:
                 or bool(re.search('邮件|邮箱|通知|收件箱|文件|截图|图片|网站|根据|搜索|然后|如果',self.q)))
 
     def label(self,name):
+        if name=='condition_tasks':return '查询条件任务'
+        if name=='condition_task':return '准备条件任务'
         if name=='service_expectation':return '核对服务预期状态'
         if name=='complete_silently':return '核实静默条件'
         if name=='delta_board':return '查询三角洲制造与每日密码'
@@ -385,9 +397,22 @@ class TaskTools:
                 raise ValueError('状态不符合预期，必须告知用户。'+str(alert)) from None
             self.silent_check=dict(params)
             out=dict(verified=True,detail=detail,next='核实成功。结束本轮，不再调用工具。')
-        elif name in ('assistant_limits','provider_setup','service_expectation','follow_reminder','automation_rule','remember_preference','alert_policy','image_request'):
+        elif name=='condition_tasks':
+            if self.untrusted:raise ValueError('请单独查询条件任务。')
+            from .conditions import request
+            out=await request(self.rt,'condition_tasks',**params)
+        elif name in ('condition_task','assistant_limits','provider_setup','service_expectation','follow_reminder','automation_rule','remember_preference','alert_policy','image_request'):
             if self.plan4 or self.maintenance or self.rule or self.proposal or self.dns_change or self.repair_ids:raise ValueError('请分开处理不同变更。')
             if self.untrusted and name!='image_request':raise ValueError('请在单独消息中指定变更。')
+            if name=='condition_task':
+                from .conditions import request
+                from .steward import SENSITIVE
+                if params['operation'] not in ('create','preference') and not {'id','revision'}<=params.keys():
+                    raise ValueError('请先查询任务编号和版本。')
+                if any(SENSITIVE.search(params.get(k,'')) for k in ('keyword','exclude','source','title')):
+                    raise ValueError('条件任务不能保存敏感内容。')
+                preview=await request(self.rt,'condition_preview',params=params)
+                params=dict(params=params,summary=preview['summary'])
             if name=='assistant_limits':
                 from .assistant_controls import normalize
                 params=normalize(self.w,params)

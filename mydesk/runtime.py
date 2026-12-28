@@ -396,6 +396,7 @@ class Runtime:
         async with self.tick_lock:
             now = now or now_utc()
             targets = self.config.get('notify_targets', [])
+            await self.executor(self.desk.conditions.run, now)
             failed = False
             for reminder in await self.db('due_reminders', now):
                 remaining = await self.db('delivery_targets', reminder['id'], targets)
@@ -513,12 +514,19 @@ class Runtime:
 
     async def poll_mail_accounts(self,now):
         semaphore=asyncio.Semaphore(4)
+        watching = await self.executor(self.desk.conditions.watches_mail)
+        previous = await self.db('feed_data','mail') if watching else {}
+        cursors = {(a['id'],a.get('username')):a['items'][0] for a in previous.get('accounts',[]) if a.get('items')}
         async def poll(key,spec):
             row=dict(id=key,name=spec['name'],username=spec['username'],url='https://mail.google.com/mail/u/?authuser='+quote(spec['username'],safe=''),unread=None,items=[])
             async with semaphore:
                 try:
                     preload=(self.mail_bodies,self.mail_bodies.scope(key,spec),now)
+                    if watching:
+                        spec=dict(spec,condition_cursor=cursors.get((key,spec['username']),{}))
                     data=await self.executor(poll_mail,spec,preload)
+                    if 'condition_headers' in data:
+                        row['condition_headers']=[dict(item,id=key+':'+item['id']) for item in data['condition_headers']]
                     row.update(unread=data['unread'],items=[{**item,'id':key+':'+item['id'],'account_id':key,'account_name':spec['name'],'account_email':spec['username']} for item in data['items']])
                 except MailProxyError as exc:row['error']=str(exc)
                 except Exception:row['error']='Gmail 同步失败，请检查 IMAP、网络与应用专用密码'

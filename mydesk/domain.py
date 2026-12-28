@@ -117,6 +117,9 @@ class Desk:
             if {'repeat', 'scheduled_at'} <= columns:
                 db.execute('INSERT OR IGNORE INTO reminder_recurrence SELECT id,repeat,scheduled_at FROM reminders WHERE repeat IS NOT NULL')
 
+        from .conditions import Conditions
+        self.conditions = Conditions(self)
+
     @contextmanager
     def connect(self):
         db = sqlite3.connect(self.path, timeout=15)
@@ -371,6 +374,12 @@ class Desk:
 
     def set_feed(self, name, data, now):
         with self.connect() as db:
+            if name == 'mail':
+                db.execute('BEGIN IMMEDIATE')
+                self.conditions.mail(db, data, now)
+                if 'accounts' in data:
+                    data = dict(data, accounts=[{k:v for k,v in a.items() if k!='condition_headers'}
+                                                for a in data['accounts']])
             db.execute('INSERT OR REPLACE INTO feeds VALUES (?,?,?)', (name, json.dumps(data, ensure_ascii=False), stamp(now)))
 
     def feed_data(self, name):
@@ -411,6 +420,7 @@ class Desk:
         with self.connect() as db:
             db.execute('DELETE FROM task_events WHERE timestamp < ? AND id NOT IN (SELECT e.id FROM task_events e WHERE e.id=(SELECT t.id FROM task_events t WHERE t.task_id=e.task_id ORDER BY timestamp DESC,id DESC LIMIT 1))', (cutoff,))
             db.execute("DELETE FROM reminders WHERE status IN ('completed','cancelled') AND completed_at < ?", (cutoff,))
+            self.conditions.prune(db,cutoff)
             db.execute('DELETE FROM deliveries WHERE reminder_id NOT IN (SELECT id FROM reminders) OR revision != (SELECT revision FROM reminders WHERE id=reminder_id)')
             # A live round retains its attempts even when it spans the retention window.
             if db.execute("SELECT 1 FROM sqlite_master WHERE name='step_runs'").fetchone():
