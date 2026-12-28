@@ -180,7 +180,9 @@ async def commit(engine,job,turn,tools):
     name,p=tools.plan4
     if job.data['amendments'] or any([tools.maintenance,tools.repair_ids,tools.proposal,tools.dns_change,tools.rule]):
         return _reply('一次仅处理一个变更，请分开提出。',outcome='blocked')
-    if name!='image_request' and tools.untrusted:raise ValueError('请单独提出此项设置。')
+    if name=='condition_task' and tools.untrusted:
+        tools.message_lookup.check(turn['text'],p['params'])
+    elif name!='image_request' and tools.untrusted:raise ValueError('请单独提出此项设置。')
     if name=='provider_setup':
         return dict(_reply('请核对要接入的域名，在手机卡片内填写密钥。'),provider_setup=p)
     if name=='assistant_limits':

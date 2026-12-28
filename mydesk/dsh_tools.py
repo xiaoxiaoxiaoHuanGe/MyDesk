@@ -72,6 +72,8 @@ class TaskTools:
         from .operations import URL
         self.user_urls=set(URL.findall(turn['text']))
         self.q=q=turn['text']
+        from .condition_guard import MessageLookup
+        self.message_lookup=MessageLookup(attachment or automatic)
         self.untrusted=attachment
         self.sources={}
         self.letters=[]
@@ -403,7 +405,9 @@ class TaskTools:
             out=await request(self.rt,'condition_tasks',**params)
         elif name in ('condition_task','assistant_limits','provider_setup','service_expectation','follow_reminder','automation_rule','remember_preference','alert_policy','image_request'):
             if self.plan4 or self.maintenance or self.rule or self.proposal or self.dns_change or self.repair_ids:raise ValueError('请分开处理不同变更。')
-            if self.untrusted and name!='image_request':raise ValueError('请在单独消息中指定变更。')
+            if self.untrusted and name=='condition_task':
+                self.message_lookup.check(self.q,params)
+            elif self.untrusted and name!='image_request':raise ValueError('请在单独消息中指定变更。')
             if name=='condition_task':
                 from .conditions import request
                 from .steward import SENSITIVE
@@ -574,6 +578,8 @@ class TaskTools:
             out=dict(today=today_agenda(rows,self.w.local()),
                      items=project(rows[:60],('title','status','remind_at','repeat','nag_minutes')))
         elif name=='mail':
+            self.message_lookup.start(self.untrusted)
+            if 'index' in params:self.message_lookup.blocked=True
             self.untrusted=True
             if self.sources.get('mail',0)>=6:raise ValueError('本轮邮件读取已达上限')
             if 'index' in params:
@@ -597,7 +603,9 @@ class TaskTools:
                 self.letters=rows[:30]
                 out.update(matched=len(rows),items=project(self.letters,('sender','subject','received_at','unread')))
         elif name in ('inbox','steps','ip','overview','network'):
-            if name=='inbox':self.untrusted=True
+            if name=='inbox':
+                self.message_lookup.start(self.untrusted)
+                self.untrusted=True
             out=await read_source(self.rt,self.turn,name,self.ip)
         elif name=='change_reminder':
             out=await self.propose(params)
@@ -606,6 +614,7 @@ class TaskTools:
             out=project(rows,('title','detail','status'))
             if len(rows)==1:self.operation_id=rows[0]['id']
         elif name=='web_search':
+            self.message_lookup.blocked=True
             if 'web_search' in self.sources:raise ValueError('已搜索本轮用户问题')
             self.untrusted=True
             if clean(self.q)!=self.q or re.search(r'(?i)密码|密钥|验证码|token|cookie|私钥|password|bearer|secret',self.q):
@@ -614,12 +623,15 @@ class TaskTools:
         elif name=='run_python':
             out=await self.runner(params['code'])
         elif name in ('list_files','read_file','save_file'):
+            self.message_lookup.blocked=True
             self.untrusted=True
             out=self.files(name,params)
         elif name=='report':
             self.report=params['content'].strip()
             out={'saved':True,'length':len(self.report)}
         else:raise ValueError('此操作未启用')
+        if name in ('inbox','mail'):
+            self.message_lookup.messages(name,out)
         self.trace.append(self.label(name)+(' · '+detail if detail else ''))
         self.sources[name]=self.sources.get(name,0)+1
         return clean(out)
